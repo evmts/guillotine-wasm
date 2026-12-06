@@ -413,6 +413,33 @@
       (select (i64.rem_u (local.get $a0) (local.get $b0)) (i64.div_u (local.get $a0) (local.get $b0))
         (local.get $rem))
       (i64.const 0) (i64.const 0) (i64.const 0))))
+  (if (i64.eqz (i64.or (i64.or (local.get $b1) (local.get $b2)) (local.get $b3))) (then
+    ;; One-limb divisor: four 128-by-64 steps from the top limb down. $div128
+    ;; is as untrusted as the Knuth core, so the result is certified below.
+    (call $div128 (i64.const 0) (local.get $a3) (local.get $b0)) (local.set $r0) (local.set $q3)
+    (call $div128 (local.get $r0) (local.get $a2) (local.get $b0)) (local.set $r0) (local.set $q2)
+    (call $div128 (local.get $r0) (local.get $a1) (local.get $b0)) (local.set $r0) (local.set $q1)
+    (call $div128 (local.get $r0) (local.get $a0) (local.get $b0)) (local.set $r0) (local.set $q0)
+    ;; Certificate: q * b0 + r0 == a over the integers and r0 < b0. Each step
+    ;; adds the carry limb to one 128-bit partial product, which cannot overflow.
+    (i64.mul_wide_u (local.get $q0) (local.get $b0)) (local.get $r0) (i64.const 0) (i64.add128)
+    (local.set $c) (local.set $x)
+    (local.set $bad (i64.xor (local.get $x) (local.get $a0)))
+    (i64.mul_wide_u (local.get $q1) (local.get $b0)) (local.get $c) (i64.const 0) (i64.add128)
+    (local.set $c) (local.set $x)
+    (local.set $bad (i64.or (local.get $bad) (i64.xor (local.get $x) (local.get $a1))))
+    (i64.mul_wide_u (local.get $q2) (local.get $b0)) (local.get $c) (i64.const 0) (i64.add128)
+    (local.set $c) (local.set $x)
+    (local.set $bad (i64.or (local.get $bad) (i64.xor (local.get $x) (local.get $a2))))
+    (i64.mul_wide_u (local.get $q3) (local.get $b0)) (local.get $c) (i64.const 0) (i64.add128)
+    (local.set $c) (local.set $x)
+    (local.set $bad (i64.or (local.get $bad) (i64.xor (local.get $x) (local.get $a3))))
+    (local.set $bad (i64.or (local.get $bad) (local.get $c)))
+    (if (i64.ne (local.get $bad) (i64.const 0)) (then (unreachable)))
+    (if (i64.ge_u (local.get $r0) (local.get $b0)) (then (unreachable)))
+    (if (local.get $rem)
+      (then (return (local.get $r0) (i64.const 0) (i64.const 0) (i64.const 0))))
+    (return (local.get $q0) (local.get $q1) (local.get $q2) (local.get $q3))))
   (i64.store (i32.const 0x22000) (local.get $a0))
   (i64.store (i32.const 0x22008) (local.get $a1))
   (i64.store (i32.const 0x22010) (local.get $a2))
@@ -583,6 +610,15 @@
   (local $s0 i64) (local $s1 i64) (local $s2 i64) (local $s3 i64) (local $c i64)
   (if (i64.eqz (i64.or (i64.or (local.get $m0) (local.get $m1)) (i64.or (local.get $m2) (local.get $m3))))
     (then (return (i64.const 0) (i64.const 0) (i64.const 0) (i64.const 0))))
+  ;; Fast path: every operand below 2^64 and the sum does not carry.
+  (if (i64.eqz (i64.or
+        (i64.or (i64.or (local.get $a1) (local.get $a2)) (i64.or (local.get $a3) (local.get $b1)))
+        (i64.or (i64.or (local.get $b2) (local.get $b3))
+          (i64.or (i64.or (local.get $m1) (local.get $m2)) (local.get $m3)))))
+    (then
+      (local.set $s0 (i64.add (local.get $a0) (local.get $b0)))
+      (if (i64.ge_u (local.get $s0) (local.get $a0)) (then
+        (return (i64.rem_u (local.get $s0) (local.get $m0)) (i64.const 0) (i64.const 0) (i64.const 0))))))
   (call $add256 (local.get $a0) (local.get $a1) (local.get $a2) (local.get $a3)
     (local.get $b0) (local.get $b1) (local.get $b2) (local.get $b3))
   (local.set $s3) (local.set $s2) (local.set $s1) (local.set $s0)
@@ -599,8 +635,29 @@
   (param $b0 i64) (param $b1 i64) (param $b2 i64) (param $b3 i64)
   (param $m0 i64) (param $m1 i64) (param $m2 i64) (param $m3 i64)
   (result i64 i64 i64 i64)
+  (local $pl i64) (local $ph i64) (local $q i64) (local $r i64) (local $cl i64) (local $ch i64)
   (if (i64.eqz (i64.or (i64.or (local.get $m0) (local.get $m1)) (i64.or (local.get $m2) (local.get $m3))))
     (then (return (i64.const 0) (i64.const 0) (i64.const 0) (i64.const 0))))
+  ;; Fast path: every operand below 2^64. The product has two limbs; when its
+  ;; high limb is below m the quotient fits one limb. $div128 is untrusted, so
+  ;; its answer is certified: q * m + r == product over the integers, r < m.
+  (if (i64.eqz (i64.or
+        (i64.or (i64.or (local.get $a1) (local.get $a2)) (i64.or (local.get $a3) (local.get $b1)))
+        (i64.or (i64.or (local.get $b2) (local.get $b3))
+          (i64.or (i64.or (local.get $m1) (local.get $m2)) (local.get $m3)))))
+    (then
+      (i64.mul_wide_u (local.get $a0) (local.get $b0)) (local.set $ph) (local.set $pl)
+      (if (i64.eqz (local.get $ph)) (then
+        (return (i64.rem_u (local.get $pl) (local.get $m0)) (i64.const 0) (i64.const 0) (i64.const 0))))
+      (if (i64.lt_u (local.get $ph) (local.get $m0)) (then
+        (call $div128 (local.get $ph) (local.get $pl) (local.get $m0)) (local.set $r) (local.set $q)
+        (i64.mul_wide_u (local.get $q) (local.get $m0)) (local.get $r) (i64.const 0) (i64.add128)
+        (local.set $ch) (local.set $cl)
+        (if (i32.or
+              (i32.or (i64.ne (local.get $cl) (local.get $pl)) (i64.ne (local.get $ch) (local.get $ph)))
+              (i64.ge_u (local.get $r) (local.get $m0)))
+          (then (unreachable)))
+        (return (local.get $r) (i64.const 0) (i64.const 0) (i64.const 0))))))
   (call $mul512 (local.get $a0) (local.get $a1) (local.get $a2) (local.get $a3)
     (local.get $b0) (local.get $b1) (local.get $b2) (local.get $b3) (i32.const 0x221c0))
   (call $reduce8

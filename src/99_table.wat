@@ -2,16 +2,16 @@
 ;; Indexed by handler id: opcodes 0..255, then schedule-only handlers. Ids that
 ;; $run handles inline, and undefined ids, hold $fail.
 (elem (table $T) (i32.const 0) func
-  $fail $fail $fail $fail $fail $op_sdiv $fail $op_smod  ;; 0x000
+  $fail $fail $fail $fail $op_div $op_sdiv $op_mod $op_smod  ;; 0x000
   $op_addmod $op_mulmod $op_exp $op_signextend $fail $fail $fail $fail  ;; 0x008
   $fail $fail $op_slt $op_sgt $fail $fail $fail $fail  ;; 0x010
   $fail $fail $op_byte $fail $fail $op_sar $op_clz $fail  ;; 0x018
   $op_keccak $fail $fail $fail $fail $fail $fail $fail  ;; 0x020
   $fail $fail $fail $fail $fail $fail $fail $fail  ;; 0x028
-  $fail $op_ext $op_origin $fail $fail $fail $fail $op_copy  ;; 0x030
-  $fail $op_copy $op_gasprice $op_ext $op_extcodecopy $fail $op_copy $op_ext  ;; 0x038
-  $op_blockhash $op_coinbase $op_timestamp $op_number $op_prevrandao $op_gaslimit $op_chainid $op_selfbalance  ;; 0x040
-  $op_basefee $op_blobhash $op_blobbasefee $fail $fail $fail $fail $fail  ;; 0x048
+  $fail $op_ext $fail $fail $fail $op_calldataload $fail $op_copy  ;; 0x030
+  $fail $op_copy $fail $op_ext $op_extcodecopy $fail $op_copy $op_ext  ;; 0x038
+  $op_blockhash $fail $fail $fail $fail $fail $fail $fail  ;; 0x040
+  $fail $op_blobhash $fail $fail $fail $fail $fail $fail  ;; 0x048
   $fail $fail $fail $op_mstore8 $op_sload $op_sstore $fail $fail  ;; 0x050
   $fail $fail $fail $fail $op_tload $op_tstore $op_mcopy $fail  ;; 0x058
   $fail $fail $fail $fail $fail $fail $fail $fail  ;; 0x060

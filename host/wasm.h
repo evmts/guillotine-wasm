@@ -29,6 +29,7 @@
   X(tx_run, ":i")                                                              \
   X(bench_prepare, ":I")                                                       \
   X(bench_call, "I:")                                                          \
+  X(bench_prime, ":")                                                          \
   X(keccak256, "iii:")                                                         \
   X(acct_count, ":i")                                                          \
   X(acct_at, "i:i")                                                            \
@@ -173,6 +174,9 @@ static inline bool gw_bench_call(GW *g, int64_t gas) {
   wasmtime_val_raw_t v[1];
   v[0].i64 = gas;
   return gw_call_export(g, GW_bench_call, v, 1);
+}
+static inline bool gw_bench_prime(GW *g) {
+  return gw_call_export(g, GW_bench_prime, NULL, 0);
 }
 static inline bool gw_keccak256(GW *g, uint32_t p, uint32_t n, uint32_t out) {
   wasmtime_val_raw_t v[3];

@@ -3,6 +3,10 @@
 Run inside the container with NEED_BENCH=1. Prints one row per workload and
 mode, the median speed ratio (above 1.00 means faster than Zig), and exits
 nonzero on any gas, success or output mismatch.
+
+Set BASELINE to an earlier guillotine-wasm-bench binary to time it in the same
+container. Each row then ends with new/baseline speed (above 1.00 means the
+new build is faster), and the baseline must return the same gas and output.
 """
 
 import json
@@ -27,23 +31,34 @@ def run(binary, engine, path, mode):
 
 
 def compare(files, mode):
-    ratios = []
+    baseline = os.getenv("BASELINE")
+    ratios, gains = [], []
     failed = 0
     for path in files:
         a = run("/tmp/bins/guillotine-compare", "guillotine", path, mode)
+        old = run(baseline, "guillotine-wasm", path, mode) if baseline else None
         b = run("./build/guillotine-wasm-bench", "guillotine-wasm", path, mode)
-        if "error" in b or "error" in a:
+        if "error" in b or "error" in a or (old and "error" in old):
             failed += 1
-            print(mode, path.stem, "ERROR", a.get("error", ""), b.get("error", ""), flush=True)
+            print(mode, path.stem, "ERROR", a.get("error", ""), b.get("error", ""),
+                  (old or {}).get("error", ""), flush=True)
             continue
         diff = [k for k in KEYS if a[k] != b[k]]
+        gain = ""
+        if old:
+            diff += ["baseline_" + k for k in KEYS if old[k] != b[k]]
+            gains.append(old["median_ns"] / b["median_ns"])
+            gain = f"{gains[-1]:.3f}"
         failed += bool(diff)
         ratios.append(a["median_ns"] / b["median_ns"])
         print(mode, b["workload"], a["gas_used"], b["gas_used"], int(a["median_ns"]),
-              int(b["median_ns"]), f"{ratios[-1]:.3f}", ",".join(diff) or "PASS", flush=True)
+              int(b["median_ns"]), f"{ratios[-1]:.3f}", ",".join(diff) or "PASS", gain, flush=True)
     if ratios:
         print(mode, "median speed ratio vs Zig", f"{statistics.median(ratios):.3f}",
               "geomean", f"{statistics.geometric_mean(ratios):.3f}")
+    if gains:
+        print(mode, "median speedup over baseline", f"{statistics.median(gains):.3f}",
+              "geomean", f"{statistics.geometric_mean(gains):.3f}")
     return failed
 
 

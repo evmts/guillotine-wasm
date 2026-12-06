@@ -88,6 +88,7 @@
 
   ;; Echo calldata, gas_used = 21000 + calldata length, and make one
   ;; ecrecover call through the host import (zero input: empty output).
+  (func (export "bench_prime"))
   (func (export "bench_call") (param $gas i64)
 #ifdef TRACE
     (local $mode i32)

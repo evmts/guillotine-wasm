@@ -1,5 +1,22 @@
-;; ---- Arithmetic, comparison and bitwise handlers ----
+;; ---- Arithmetic, comparison and bitwise handlers (out of line) ----
 ;; `a` is the top word (t0..t3) and `b` the word under it, at sp - 32.
+;; ADD, SUB, MUL, the unsigned comparisons, the bitwise operations, SHL, SHR
+;; and the stack operations are inline in $run (59_run.wat).
+
+;; DIV and MOD beyond the inline 64-bit fast path of $run.
+(func $op_div (param $ip i32) (param $sp i32) (param $gas i64)
+  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
+  (local $p i32)
+  (local.set $p (i32.sub (local.get $sp) (i32.const 32)))
+  (return_call $next (local.get $ip) (local.get $p) (local.get $gas)
+    (call $udivrem (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3) (i64.load (local.get $p)) (i64.load offset=8 (local.get $p)) (i64.load offset=16 (local.get $p)) (i64.load offset=24 (local.get $p)) (i32.const 0))))
+
+(func $op_mod (param $ip i32) (param $sp i32) (param $gas i64)
+  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
+  (local $p i32)
+  (local.set $p (i32.sub (local.get $sp) (i32.const 32)))
+  (return_call $next (local.get $ip) (local.get $p) (local.get $gas)
+    (call $udivrem (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3) (i64.load (local.get $p)) (i64.load offset=8 (local.get $p)) (i64.load offset=16 (local.get $p)) (i64.load offset=24 (local.get $p)) (i32.const 1))))
 
 (func $op_sdiv (param $ip i32) (param $sp i32) (param $gas i64)
   (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)

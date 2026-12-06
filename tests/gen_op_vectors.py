@@ -2,7 +2,10 @@
 """Random differential vectors for the t_op export (EVM Yellow Paper semantics).
 
 Output: one line per vector, "op a b c want" in hex; a is the top of stack.
-Usage: python3 tests/gen_op_vectors.py [count_per_op] [seed] [--all] > vectors.txt
+Usage: python3 tests/gen_op_vectors.py [count_per_op] [seed] [--all] [--edges] > vectors.txt
+  --all    include EQ..NOT (0x14..0x19), which t_op does not implement
+  --edges  add every combination of edge operands (0, 1, 2, 2^255, 2^256-1,
+           shift/index amounts 0/1/30/31/32/63/64/65/255/256/huge, ...)
 """
 import random, sys
 
@@ -73,12 +76,33 @@ def operand(r, small=False):
     if k == 4: return r.getrandbits(128) << 128
     return r.getrandbits(256)
 
+ARITY = {op: 3 if op in (0x08, 0x09) else 1 if op in (0x15, 0x19, 0x1e) else 2
+         for op in OPS}
+EDGES = [0, 1, 2, 30, 31, 32, 63, 64, 65, 255, 256, 1 << 64, (1 << 255) - 1,
+         1 << 255, M - 1, M - 2, 0x8000_0000_0001]
+EDGES3 = [0, 1, 7, M - 1, 1 << 255]  # third operand (modulus) for ADDMOD/MULMOD
+
+def edges(op):
+    if ARITY[op] == 1:
+        for a in EDGES: yield a, 0, 0
+    elif ARITY[op] == 2:
+        for a in EDGES:
+            for b in EDGES: yield a, b, 0
+    else:
+        for a in EDGES:
+            for b in EDGES:
+                for c in EDGES3: yield a, b, c
+
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 200
-    r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
+    pos = [x for x in sys.argv[1:] if not x.startswith("--")]
+    n = int(pos[0]) if pos else 200
+    r = random.Random(int(pos[1]) if len(pos) > 1 else 1)
     for op, f in OPS.items():
         if op in UNSUPPORTED and "--all" not in sys.argv:
             continue
+        if "--edges" in sys.argv:
+            for a, b, c in edges(op):
+                print(f"{op:02x} {a:x} {b:x} {c:x} {f(a, b, c):x}")
         for _ in range(n):
             a = operand(r, op in SMALL_FIRST)
             b, c = operand(r), operand(r)

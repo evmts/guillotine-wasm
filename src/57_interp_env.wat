@@ -55,41 +55,6 @@
     (i64.load (local.get $b)) (i64.load offset=8 (local.get $b)) (i64.load offset=16 (local.get $b)) (i64.load offset=24 (local.get $b)) (local.get $n))
   (return_call $drop_next (local.get $ip) (i32.sub (local.get $sp) (i32.const 128)) (local.get $gas)))
 
-(func $op_origin (param $ip i32) (param $sp i32) (param $gas i64)
-  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
-  (return_call $put_mem (local.get $ip) (local.get $sp) (local.get $gas) (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3) (i32.const 0x10000)))
-(func $op_gasprice (param $ip i32) (param $sp i32) (param $gas i64)
-  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
-  (return_call $put_mem (local.get $ip) (local.get $sp) (local.get $gas) (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3) (i32.const 0x10020)))
-(func $op_coinbase (param $ip i32) (param $sp i32) (param $gas i64)
-  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
-  (return_call $put_mem (local.get $ip) (local.get $sp) (local.get $gas) (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3) (i32.const 0x10040)))
-(func $op_timestamp (param $ip i32) (param $sp i32) (param $gas i64)
-  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
-  (return_call $put_mem (local.get $ip) (local.get $sp) (local.get $gas) (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3) (i32.const 0x10060)))
-(func $op_number (param $ip i32) (param $sp i32) (param $gas i64)
-  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
-  (return_call $put_mem (local.get $ip) (local.get $sp) (local.get $gas) (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3) (i32.const 0x10080)))
-(func $op_prevrandao (param $ip i32) (param $sp i32) (param $gas i64)
-  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
-  (return_call $put_mem (local.get $ip) (local.get $sp) (local.get $gas) (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3) (i32.const 0x100a0)))
-(func $op_gaslimit (param $ip i32) (param $sp i32) (param $gas i64)
-  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
-  (return_call $put_mem (local.get $ip) (local.get $sp) (local.get $gas) (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3) (i32.const 0x100c0)))
-(func $op_chainid (param $ip i32) (param $sp i32) (param $gas i64)
-  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
-  (return_call $put_mem (local.get $ip) (local.get $sp) (local.get $gas) (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3) (i32.const 0x100e0)))
-(func $op_basefee (param $ip i32) (param $sp i32) (param $gas i64)
-  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
-  (return_call $put_mem (local.get $ip) (local.get $sp) (local.get $gas) (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3) (i32.const 0x10100)))
-(func $op_blobbasefee (param $ip i32) (param $sp i32) (param $gas i64)
-  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
-  (return_call $put_mem (local.get $ip) (local.get $sp) (local.get $gas) (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3) (i32.const 0x10120)))
-(func $op_selfbalance (param $ip i32) (param $sp i32) (param $gas i64)
-  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
-  (return_call $put_mem (local.get $ip) (local.get $sp) (local.get $gas) (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3)
-    (i32.add (global.get $self) (i32.const 32))))
-
 ;; CALLDATACOPY, CODECOPY, RETURNDATACOPY: memory offset, source offset, length.
 (func $op_copy (param $ip i32) (param $sp i32) (param $gas i64)
   (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
@@ -165,6 +130,15 @@
     (i64.const 0) (i64.const 0) (i64.const 0) (i64.const 0)))
 
 ;; ---- Memory handlers ----
+;; MLOAD and MSTORE are inline in $run; when memory must grow, $run leaves to
+;; $drive, which grows it and runs the item again. CALLDATALOAD here is the slow
+;; path of the inline handler: a read past the end of the call data.
+(func $op_calldataload (param $ip i32) (param $sp i32) (param $gas i64)
+  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
+  (call $copy_padded (i32.const 0x23300) (global.get $input) (global.get $inlen) (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3) (i32.const 32))
+  (return_call $next (local.get $ip) (local.get $sp) (local.get $gas)
+    (call $load_be (i32.const 0x23300))))
+
 (func $op_mstore8 (param $ip i32) (param $sp i32) (param $gas i64)
   (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
   (local.set $gas (call $mem_touch (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3) (i64.const 1) (i64.const 0) (i64.const 0) (i64.const 0) (local.get $gas)))

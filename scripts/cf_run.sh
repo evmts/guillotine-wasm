@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Set CF_ADD=<git-ignored path> to upload it too (e.g. CF_ADD=.baseline for scripts/ab.sh).
 # Run raw WebAssembly (.wat -> .wasm), wasmtime, Z3 formal verification, EEST, and benchmarks on Cloudflare (cfbox).
 set -euo pipefail
 
@@ -15,7 +16,7 @@ EEST_URL=$("$CFBOX" sign --hours 24 cache/guillotine-eest-v21.0.3.tzst)
 GUIL_URL=$("$CFBOX" sign --hours 24 cache/evm2-turbo-guillotine-bins.tzst)
 W45_URL=$("$CFBOX" sign --hours 24 cache/evm2-turbo-workloads-45.tzst)
 
-"$CFBOX" run --cpu 4 --r2 \
+"$CFBOX" run --cpu 4 --r2 ${CF_ADD:+--add "$CF_ADD"} \
   --env "WASM_URL=$WASM_URL" \
   --env "DEPS_URL=$DEPS_URL" \
   --env "EEST_URL=$EEST_URL" \

@@ -186,11 +186,16 @@ static void put_hex(FILE *f, const Buf *b) {
 }
 
 // Prime an instance for warm sampling: init() plus PRIME_RUNS untimed runs.
-// The first run is the reference.
+// The first run is the reference. After it, bench_prime() gives every contract
+// the transaction ran an (empty) schedule, as a node that has seen the code
+// before would have; the remaining runs bring the regions the transaction
+// executes past the compile threshold.
 static bool prime(GW *g, const Workload *w, bool cold, int trace_mode,
                   Res *ref) {
   uint64_t dt;
   if (!run_once(g, w, true, trace_mode, ref, &dt))
+    return false;
+  if (!cold && !gw_bench_prime(g))
     return false;
   Res tmp = {0};
   bool ok = true;
@@ -234,7 +239,7 @@ static void on_step(void *ctx, uint32_t pc, uint32_t op, int64_t gas,
 // ---- --trace-profile ----
 enum { FRAME_MAX = 1100 };
 typedef struct {
-  bool on;
+  int on; // 0 off, 2 dispatch-profile pass, 3 raw pass (as ENV_TRACE_MODE)
   bool in_tier1[FRAME_MAX]; // per call frame; index 0 = outside any frame
   uint32_t depth;
   uint32_t recent, compiling;
@@ -262,7 +267,9 @@ static void record_op(Prof *p, unsigned op) {
 
 static void on_prof(void *ctx, int32_t kind, int32_t id) {
   Prof *p = ctx;
-  if (!p->on)
+  // The raw pass contributes only logical opcodes; the dispatch pass
+  // everything else. Each event is then counted exactly once.
+  if (!p->on || (p->on == 3) != (kind == 0))
     return;
   switch (kind) {
   case 0: // logical opcode (raw pass)
@@ -416,13 +423,15 @@ static int run_profile(FILE *out, const Workload *w, const char *mode,
     t->hooks = (GwHooks){.prof = on_prof, .ctx = p};
     if (!cold && !prime(t, w, false, 2, &ref))
       rc = 1;
-    p->on = true;
+    p->on = 2;
     if (!rc && !run_once(t, w, cold, 2, &prof_r, &dt))
       rc = 1;
     // 3. Raw pass: every logical opcode, cold.
+    p->on = 3;
+    p->depth = 0;
     if (!rc && !run_once(t, w, true, 3, &raw_r, &dt))
       rc = 1;
-    p->on = false;
+    p->on = 0;
     ran = !rc;
     if (ran && (!same(&raw_r, &prof_r) || !same(&timed, &prof_r))) {
       fprintf(stderr, "inconsistent profile execution\n");

@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # The full correctness gate. Run inside the Cloudflare container:
 #   NEED_EEST=1 NEED_BENCH=1 ./scripts/cf_run.sh ./scripts/test.sh
-# Steps: assemble the core, build the host, unit tests, EEST in all three tier
-# modes, and 90/90 parity against the Zig reference.
+# Steps: assemble the core, build the host, host and core unit tests (every
+# opcode vector as bytecode in all three tier modes), EEST in all three tier
+# modes, trace consistency, and 90/90 parity against the Zig reference.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 ./scripts/build.sh
 ./scripts/build_host.sh
-python3 tests/gen_op_vectors.py 400 1 > build/op_vectors.txt
-./build/guillotine_wasm_tests --core --vectors build/op_vectors.txt
+./build/guillotine_wasm_tests
+./tests/core_tests.sh
 if [[ -d "${EEST_DIR:-/nonexistent}" ]]; then
   for tier in adaptive 0 1; do
     echo "== EEST --tier $tier"
@@ -17,5 +18,6 @@ if [[ -d "${EEST_DIR:-/nonexistent}" ]]; then
   done
 fi
 if [[ -x /tmp/bins/guillotine-compare ]]; then
+  ./tests/trace_checks.sh
   python3 scripts/compare.py warm cold
 fi

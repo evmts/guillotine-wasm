@@ -1,5 +1,5 @@
 ;; ---- Keccak-256 ----
-;; State: 25 lanes at 0x23000. Block buffer: 136 bytes at 0x23100. Digest scratch: 0x23200.
+;; State: 25 lanes at 0x23000.
 
 ;; Round constants, 24 little-endian lanes.
 (data (i32.const 0x20900)
@@ -166,24 +166,54 @@
     (br_if $lane (i32.lt_u (local.get $i) (i32.const 136))))
   (call $keccak_f (i32.const 0x23000)))
 
-;; keccak256 of [$p, $p + $n), 32 digest bytes at $out.
-(func $keccak (export "keccak256") (param $p i32) (param $n i32) (param $out i32)
-  (memory.fill (i32.const 0x23000) (i32.const 0) (i32.const 200))
+;; Absorb [$p, $p + $n) into a fresh state at 0x23000 and run the final
+;; permutation. The tail is absorbed in place: whole lanes first, then the
+;; last partial lane masked to its length with the 0x01 domain byte above it,
+;; then the closing 0x80 of pad10*1 in the last byte of the rate. Reads up to
+;; seven bytes past the input, which every caller's buffer allows.
+(func $keccak_absorb (param $p i32) (param $n i32)
+  (local $i i32) (local $q i32) (local $rem i32) (local $lane i64)
+  (loop $zero
+    (i64.store (i32.add (i32.const 0x23000) (local.get $i)) (i64.const 0))
+    (local.set $i (i32.add (local.get $i) (i32.const 8)))
+    (br_if $zero (i32.lt_u (local.get $i) (i32.const 200))))
   (block $short (loop $full
     (br_if $short (i32.lt_u (local.get $n) (i32.const 136)))
     (call $keccak_block (local.get $p))
     (local.set $p (i32.add (local.get $p) (i32.const 136)))
     (local.set $n (i32.sub (local.get $n) (i32.const 136)))
     (br $full)))
-  ;; Final block: the tail, then pad10*1 with the 0x01 domain byte.
-  (memory.fill (i32.const 0x23100) (i32.const 0) (i32.const 136))
-  (memory.copy (i32.const 0x23100) (local.get $p) (local.get $n))
-  (i32.store8 (i32.add (i32.const 0x23100) (local.get $n)) (i32.const 1))
-  (i32.store8 (i32.const 0x23187) (i32.or (i32.load8_u (i32.const 0x23187)) (i32.const 0x80)))
-  (call $keccak_block (i32.const 0x23100))
-  (memory.copy (local.get $out) (i32.const 0x23000) (i32.const 32)))
+  (local.set $i (i32.const 0))
+  (block $tail (loop $lanes
+    (br_if $tail (i32.lt_u (i32.sub (local.get $n) (local.get $i)) (i32.const 8)))
+    (local.set $q (i32.add (i32.const 0x23000) (local.get $i)))
+    (i64.store (local.get $q)
+      (i64.xor (i64.load (local.get $q)) (i64.load align=1 (i32.add (local.get $p) (local.get $i)))))
+    (local.set $i (i32.add (local.get $i) (i32.const 8)))
+    (br $lanes)))
+  (local.set $rem (i32.sub (local.get $n) (local.get $i)))
+  (local.set $lane (i64.shl (i64.const 1) (i64.extend_i32_u (i32.shl (local.get $rem) (i32.const 3)))))
+  (if (local.get $rem) (then
+    (local.set $lane (i64.or (local.get $lane)
+      (i64.and (i64.load align=1 (i32.add (local.get $p) (local.get $i)))
+        (i64.sub (local.get $lane) (i64.const 1)))))))
+  (local.set $q (i32.add (i32.const 0x23000) (local.get $i)))
+  (i64.store (local.get $q) (i64.xor (i64.load (local.get $q)) (local.get $lane)))
+  (i64.store (i32.const 0x23080) (i64.xor (i64.load (i32.const 0x23080)) (i64.const 0x8000000000000000)))
+  (call $keccak_f (i32.const 0x23000)))
 
-;; keccak256 as a stack word.
+;; keccak256 of [$p, $p + $n), 32 digest bytes at $out.
+(func $keccak (export "keccak256") (param $p i32) (param $n i32) (param $out i32)
+  (call $keccak_absorb (local.get $p) (local.get $n))
+  (i64.store align=1 (local.get $out) (i64.load (i32.const 0x23000)))
+  (i64.store offset=8 align=1 (local.get $out) (i64.load (i32.const 0x23008)))
+  (i64.store offset=16 align=1 (local.get $out) (i64.load (i32.const 0x23010)))
+  (i64.store offset=24 align=1 (local.get $out) (i64.load (i32.const 0x23018))))
+
+;; keccak256 as a stack word: the digest read as a big-endian integer.
 (func $keccak_word (param $p i32) (param $n i32) (result i64 i64 i64 i64)
-  (call $keccak (local.get $p) (local.get $n) (i32.const 0x23200))
-  (call $load_be (i32.const 0x23200)))
+  (call $keccak_absorb (local.get $p) (local.get $n))
+  (call $bswap64 (i64.load (i32.const 0x23018)))
+  (call $bswap64 (i64.load (i32.const 0x23010)))
+  (call $bswap64 (i64.load (i32.const 0x23008)))
+  (call $bswap64 (i64.load (i32.const 0x23000))))

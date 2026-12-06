@@ -155,6 +155,8 @@ enum TxError {
 //   bench_prepare() -> i64 warm the access sets and return gas_limit - intrinsic gas (may be negative)
 //   bench_call(gas: i64)   run TX as a message call from TX_SENDER to TX_TO and settle refund and floor.
 //                          No nonce, fee or coinbase changes. Fills the RESULT block.
+//   bench_prime()          warm benchmarks: give every cached contract that has run a schedule, as if
+//                          the node had seen the code before. Regions still compile on their third visit.
 //   keccak256(ptr, len, out_ptr)   32 raw digest bytes at out_ptr
 //   acct_count() -> i32, acct_at(i) -> ptr, slot_count() -> i32, slot_at(i) -> ptr
 //   acct_code_hash(acct, out_ptr)  32 raw digest bytes (the empty hash without code)

@@ -1,11 +1,10 @@
 ;; ---- Out-of-line handlers ----
-;; The interpreter loop ($run, 59_run.wat) runs the hot handlers inline. Every
-;; other handler is a function of type $h in the table $T. It receives the
-;; machine state as arguments and finishes in one of two ways:
-;;   - it continues: it tail-calls $next (or $put / $drop_next), which writes
-;;     the state for the following item to the yield record;
+;; $run (59_run.wat) executes the hot handlers inline. Every other handler is a
+;; function of type $h in the table $T, called by $run with the machine state
+;; as arguments. It finishes in one of two ways:
+;;   - it continues: it tail-calls $next (or $drop_next), which writes the
+;;     state for the following item to the machine record at 0x20820;
 ;;   - it ends the frame: it sets $rs, $rg and the return buffer and returns.
-;; Yield record at 0x20820: ip:i32 (0 = frame ended), sp:i32, gas:i64, t0..t3.
 
 ;; Continue with the item after $ip.
 (func $next (param $ip i32) (param $sp i32) (param $gas i64)
@@ -17,25 +16,6 @@
   (i64.store (i32.const 0x20838) (local.get $t1))
   (i64.store (i32.const 0x20840) (local.get $t2))
   (i64.store (i32.const 0x20848) (local.get $t3)))
-
-;; Push v over the top word t, then continue.
-(func $put (param $ip i32) (param $sp i32) (param $gas i64)
-  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)
-  (param $v0 i64) (param $v1 i64) (param $v2 i64) (param $v3 i64)
-  (i64.store (local.get $sp) (local.get $t0))
-  (i64.store offset=8 (local.get $sp) (local.get $t1))
-  (i64.store offset=16 (local.get $sp) (local.get $t2))
-  (i64.store offset=24 (local.get $sp) (local.get $t3))
-  (return_call $next (local.get $ip) (i32.add (local.get $sp) (i32.const 32)) (local.get $gas)
-    (local.get $v0) (local.get $v1) (local.get $v2) (local.get $v3)))
-
-;; Push the U256 stored at $p.
-(func $put_mem (param $ip i32) (param $sp i32) (param $gas i64)
-  (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64) (param $p i32)
-  (return_call $put (local.get $ip) (local.get $sp) (local.get $gas)
-    (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3)
-    (i64.load (local.get $p)) (i64.load offset=8 (local.get $p))
-    (i64.load offset=16 (local.get $p)) (i64.load offset=24 (local.get $p))))
 
 ;; The word at $sp becomes the top word, then continue. Callers pass the
 ;; stack pointer already lowered past the words they consumed.
@@ -49,7 +29,7 @@
 ;;@T (func $prof_dispatch (param $ip i32)
 ;;@T   (if (i32.and (i32.eq (i32.load (i32.const 0x10174)) (i32.const 2))
 ;;@T         (i32.or (i32.lt_u (local.get $ip) (global.get $TMP))
-;;@T           (i32.gt_u (local.get $ip) (i32.add (global.get $TMP) (i32.const 8)))))
+;;@T           (i32.gt_u (local.get $ip) (i32.add (global.get $TMP) (i32.const 16)))))
 ;;@T     (then (call $prof (i32.const 1) (i32.load16_u (local.get $ip))))))
 ;;@T (func $t0_trace (param $pc i32) (param $op i32) (param $gas i64) (param $cost i32) (param $sp i32)
 ;;@T   (param $t0 i64) (param $t1 i64) (param $t2 i64) (param $t3 i64)

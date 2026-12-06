@@ -664,7 +664,8 @@ static void *embed_tests(void *arg) {
 
 // ---- Core tests (real core) ----
 // Extend freely: {opcode, a (top of stack), b, c, expected}. All values are
-// hex (with or without 0x). t_op does not implement 0x14..0x19 (EQ..NOT).
+// hex (with or without 0x). t_op does not implement 0x14..0x19 (EQ..NOT); those
+// run only through bytecode execution.
 #define MAX "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 #define MIN "0x8000000000000000000000000000000000000000000000000000000000000000"
 static const struct {
@@ -702,6 +703,14 @@ static const struct {
     {0x11, "1", "2", "0", "0"},
     {0x12, MAX, "0", "0", "1"},
     {0x13, "0", MAX, "0", "1"},
+    {0x14, "5", "5", "0", "1"},
+    {0x14, MAX, "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe", "0", "0"},
+    {0x15, "0", "0", "0", "1"},
+    {0x15, MIN, "0", "0", "0"},
+    {0x16, "0xf0", "0x3c", "0", "0x30"},
+    {0x17, "0xf0", "0x0f", "0", "0xff"},
+    {0x18, "0xff", "0x0f", "0", "0xf0"},
+    {0x19, "0", "0", "0", MAX},
     {0x1a, "0x1f", "0xff", "0", "0xff"},
     {0x1a, "0", "0xff00000000000000000000000000000000000000000000000000000000000000", "0", "0xff"},
     {0x1a, "0x20", MAX, "0", "0"},
@@ -745,6 +754,219 @@ static int run_op(GW *g, int op, u256 a, u256 b, u256 c, u256 want,
   return 1;
 }
 
+// ---- Execution-level opcode tests: each vector runs as real bytecode ----
+typedef struct {
+  int op;
+  u256 a, b, c, want;
+} Vec;
+
+static bool t_op_supported(int op) { return op < 0x14 || op > 0x19; }
+static int arity(int op) {
+  return op == 0x08 || op == 0x09                 ? 3
+         : op == 0x15 || op == 0x19 || op == 0x1e ? 1
+                                                  : 2;
+}
+
+static void push32(Buf *c, u256 v) {
+  uint8_t b[32];
+  u256_to_be(v, b);
+  buf_byte(c, 0x7f);
+  buf_put(c, b, 32);
+}
+// PUSH<n> with the low n bytes of v.
+static void pushn(Buf *c, u256 v, int n) {
+  uint8_t b[32];
+  u256_to_be(v, b);
+  buf_byte(c, (uint8_t)(0x5f + n));
+  buf_put(c, b + 32 - n, (size_t)n);
+}
+// MSTORE the top at 0 and RETURN 32 bytes.
+static void ret_top(Buf *c) { buf_put(c, "\x60\x00\x52\x60\x20\x60\x00\xf3", 8); }
+
+enum { EXEC_REINIT = 512 };
+static const u256 EXEC_CALLER = {{0x1111, 0, 0, 0}}, EXEC_TO = {{0xcccc, 0, 0, 0}};
+
+typedef struct {
+  GW *g;
+  int tier, since_init, trace_mode;
+} Exec;
+
+static void exec_env(Exec *x) {
+  GW *g = x->g;
+  gw_zero(g, ENV_BASE, TX_BASE - ENV_BASE);
+  gw_wu256(g, ENV_ORIGIN, EXEC_CALLER);
+  gw_wu256(g, ENV_GASLIMIT, u256_u64(1ull << 40));
+  gw_wu256(g, ENV_CHAINID, u256_u64(1));
+  gw_wu256(g, ENV_BLOBBASEFEE, u256_u64(1));
+  gw_w32(g, ENV_FORK, Osaka);
+  gw_w32(g, ENV_TIER_MODE, (uint32_t)x->tier);
+  gw_w32(g, ENV_TRACE_MODE, (uint32_t)x->trace_mode);
+}
+
+// Run `code` as the callee of one message call; *out = the 32 returned bytes.
+static bool exec_code(Exec *x, const Buf *code, u256 *out) {
+  GW *g = x->g;
+  exec_env(x);
+  bool fresh = x->since_init++ >= EXEC_REINIT; // bound the persistent code cache
+  if (fresh)
+    x->since_init = 1;
+  if (!(fresh ? gw_init(x->g) : gw_world_reset(x->g)))
+    goto trap;
+  exec_env(x);
+  PreAcct acct[2] = {{.addr = EXEC_CALLER, .balance = u256_u64(1ull << 60)},
+                     {.addr = EXEC_TO, .nonce = 1, .code = *code}};
+  if (!load_accounts(g, acct, 2))
+    goto trap;
+  gw_zero(g, TX_BASE, RES_BASE - TX_BASE);
+  gw_wu256(g, TX_GAS_LIMIT, u256_u64(10000000));
+  gw_wu256(g, TX_SENDER, EXEC_CALLER);
+  gw_wu256(g, TX_TO, EXEC_TO);
+  gw_w32(g, TX_DATA_PTR, IO_TX);
+  gw_w32(g, TX_AL_PTR, IO_TX);
+  int64_t gas;
+  if (!gw_bench_prepare(g, &gas) || gas < 0)
+    goto trap;
+  gw_zero(g, RES_BASE, 0x100);
+  if (!gw_bench_call(g, gas))
+    goto trap;
+  uint32_t p = gw_r32(g, RES_OUT_PTR), n = gw_r32(g, RES_OUT_LEN);
+  if (gw_r32(g, RES_STATUS) != 1 || n != 32 || !gw_ptr(g, p, 32))
+    return false;
+  *out = u256_from_be(gw_ptr(g, p, 32), 32);
+  return true;
+trap:
+  x->since_init = EXEC_REINIT; // the instance may be fresh: init() next time
+  return false;
+}
+
+typedef struct {
+  int total, bad;
+} Tally;
+
+static void exec_report(Tally *t, bool ok, const char *kind, int tier, int op,
+                        u256 a, u256 b, u256 c, bool ran, u256 got, u256 want) {
+  t->total++;
+  checks++;
+  if (ok)
+    return;
+  t->bad++;
+  failures++;
+  static int printed;
+  if (printed++ >= 80)
+    return;
+  char ha[67], hb[67], hc[67], hg[67], hw[67];
+  u256_to_hex(a, ha);
+  u256_to_hex(b, hb);
+  u256_to_hex(c, hc);
+  u256_to_hex(got, hg);
+  u256_to_hex(want, hw);
+  fprintf(stderr,
+          "FAIL exec %s tier_mode=%d op=0x%02x(%s) a=%s b=%s c=%s got=%s "
+          "want=%s\n",
+          kind, tier, op, op_name((unsigned)op), ha, hb, hc,
+          ran ? hg : "FAILED/TRAP", hw);
+}
+
+// Plain: PUSH32 c, PUSH32 b, PUSH32 a (as many as the op pops), OP, return.
+// Fused: the same but a is pushed with PUSH1 (a < 256) or PUSH4 (a < 2^32).
+static void exec_vector(Exec *x, const Vec *v, Tally *plain, Tally *fused) {
+  int n = arity(v->op);
+  u256 ops[3] = {v->a, v->b, v->c}, got = {{0}};
+  for (int variant = 0; variant < 3; variant++) {
+    int width = variant == 0 ? 32 : variant == 1 ? 1 : 4;
+    if (width == 1 && (!u256_fits64(v->a) || v->a.w[0] >= 256))
+      continue;
+    if (width == 4 && (!u256_fits64(v->a) || v->a.w[0] >> 32))
+      continue;
+    Buf code = {0};
+    for (int i = n - 1; i >= 1; i--)
+      push32(&code, ops[i]);
+    pushn(&code, v->a, width);
+    buf_byte(&code, (uint8_t)v->op);
+    ret_top(&code);
+    bool ran = exec_code(x, &code, &got);
+    exec_report(width == 32 ? plain : fused, ran && u256_eq(got, v->want),
+                width == 32 ? "plain" : width == 1 ? "push1" : "push4",
+                x->tier, v->op, v->a, v->b, v->c, ran, got, v->want);
+    buf_free(&code);
+  }
+}
+
+// JUMP/JUMPI family: [cond prefix] PUSH T, JUMPI; fall-through returns 0xaa,
+// the JUMPDEST at T returns 0xbb.
+static void exec_jumps(Exec *x, Tally *t) {
+  static const uint64_t vals[] = {0, 1, 2, 5, 255};
+  enum { DIRECT, BIG, ISZERO, LT, GT, EQ, JUMP, KINDS };
+  static const int cmp_op[] = {[LT] = 0x10, [GT] = 0x11, [EQ] = 0x14};
+  for (int kind = 0; kind < KINDS; kind++)
+    for (int i = 0; i < 5; i++)
+      for (int j = 0; j < 5; j++)
+        for (int tw = 1; tw <= 2; tw++) {
+          if ((kind <= ISZERO || kind == JUMP) && j) // one operand only
+            continue;
+          if (kind == JUMP && i)
+            continue;
+          uint64_t a = vals[i], b = vals[j];
+          bool taken;
+          Buf code = {0};
+          switch (kind) {
+          case DIRECT:
+            pushn(&code, u256_u64(a), 1);
+            taken = a;
+            break;
+          case BIG: // a 256-bit condition: only bit 255 (and bit 0 for odd a)
+            push32(&code, (u256){{a & 1, 0, 0, a ? 1ull << 63 : 0}});
+            taken = a;
+            break;
+          case ISZERO:
+            pushn(&code, u256_u64(a), 1);
+            buf_byte(&code, 0x15);
+            taken = !a;
+            break;
+          case JUMP:
+            taken = true;
+            break;
+          default:
+            pushn(&code, u256_u64(b), 1);
+            pushn(&code, u256_u64(a), 1); // a on top
+            buf_byte(&code, (uint8_t)cmp_op[kind]);
+            taken = kind == LT ? a < b : kind == GT ? a > b : a == b;
+          }
+          size_t at = code.n + 1;
+          pushn(&code, u256_u64(0), tw); // target patched below
+          buf_byte(&code, kind == JUMP ? 0x56 : 0x57);
+          buf_put(&code, "\x60\xaa", 2);
+          ret_top(&code);
+          size_t target = code.n;
+          buf_put(&code, "\x5b\x60\xbb", 3);
+          ret_top(&code);
+          code.p[at + tw - 1] = (uint8_t)target;
+          u256 got = {{0}}, want = u256_u64(taken ? 0xbb : 0xaa);
+          bool ran = exec_code(x, &code, &got);
+          static const char *names[] = {"jumpi",    "jumpi-big", "iszero-jumpi",
+                                        "lt-jumpi", "gt-jumpi",  "eq-jumpi",
+                                        "jump"};
+          exec_report(t, ran && u256_eq(got, want), names[kind], x->tier,
+                      kind == JUMP ? 0x56 : 0x57, u256_u64(a), u256_u64(b),
+                      u256_u64((uint64_t)tw), ran, got, want);
+          buf_free(&code);
+        }
+}
+
+typedef struct {
+  uint64_t tier0, scheduled, handler[H_COUNT];
+} DispatchCount;
+static void count_dispatch(void *ctx, int32_t kind, int32_t id) {
+  DispatchCount *d = ctx;
+  if (kind == 2)
+    d->tier0++;
+  if (kind == 1) {
+    d->scheduled++;
+    if (id >= 0 && id < H_COUNT)
+      d->handler[id]++;
+  }
+}
+
 static void *core_tests(void *arg) {
   (void)arg;
   GW *g = gw_open("guillotine");
@@ -752,36 +974,95 @@ static void *core_tests(void *arg) {
   if (!g)
     return NULL;
   CHECK(gw_init(g));
-  int bad = 0, per_op[256] = {0}, seen[256] = {0};
+  size_t nv = 0, cap = 1024;
+  Vec *vs = malloc(cap * sizeof(Vec));
   for (size_t i = 0; i < sizeof(op_vectors) / sizeof(*op_vectors); i++)
-    bad += run_op(g, op_vectors[i].op, H(op_vectors[i].a), H(op_vectors[i].b),
-                  H(op_vectors[i].c), H(op_vectors[i].want), "fixed");
-  fprintf(stderr, "core: t_op fixed %zu vectors, %d failed\n",
-          sizeof(op_vectors) / sizeof(*op_vectors), bad);
+    vs[nv++] = (Vec){op_vectors[i].op, H(op_vectors[i].a), H(op_vectors[i].b),
+                     H(op_vectors[i].c), H(op_vectors[i].want)};
+  size_t nfixed = nv;
   if (vector_file) {
     FILE *f = fopen(vector_file, "r");
     CHECK(f != NULL);
     char line[512], sa[80], sb[80], sc[80], sw[80];
     unsigned op;
-    int n = 0;
-    bad = 0;
     while (f && fgets(line, sizeof(line), f)) {
       if (sscanf(line, "%x %79s %79s %79s %79s", &op, sa, sb, sc, sw) != 5)
         continue;
-      n++;
-      seen[op & 255]++;
-      int r = run_op(g, (int)op, H(sa), H(sb), H(sc), H(sw), "random");
-      bad += r;
-      per_op[op & 255] += r;
+      if (nv == cap)
+        vs = realloc(vs, (cap *= 2) * sizeof(Vec));
+      vs[nv++] = (Vec){(int)op, H(sa), H(sb), H(sc), H(sw)};
     }
     if (f)
       fclose(f);
-    fprintf(stderr, "core: t_op random %d vectors, %d failed\n", n, bad);
-    for (int i = 0; i < 256; i++)
-      if (seen[i])
-        fprintf(stderr, "  op 0x%02x %-10s %4d/%d failed\n", i, op_name(i),
-                per_op[i], seen[i]);
   }
+  // 1. t_op (helper functions) for the ops it implements.
+  int bad = 0, n = 0, per_op[256] = {0}, seen[256] = {0};
+  for (size_t i = 0; i < nv; i++) {
+    if (!t_op_supported(vs[i].op))
+      continue;
+    int r = run_op(g, vs[i].op, vs[i].a, vs[i].b, vs[i].c, vs[i].want,
+                   i < nfixed ? "fixed" : "file");
+    n++;
+    bad += r;
+    seen[vs[i].op & 255]++;
+    per_op[vs[i].op & 255] += r;
+  }
+  fprintf(stderr, "core: t_op %d vectors (%zu fixed), %d failed\n", n, nfixed,
+          bad);
+  for (int i = 0; i < 256; i++)
+    if (per_op[i])
+      fprintf(stderr, "  t_op 0x%02x %-10s %4d/%d failed\n", i, op_name(i),
+              per_op[i], seen[i]);
+  // 2. Bytecode execution in every tier mode.
+  static const char *tiers[] = {"adaptive", "tier0", "tier1-forced"};
+  for (int tier = 0; tier < 3; tier++) {
+    Exec x = {g, tier, EXEC_REINIT, 0};
+    Tally plain = {0}, fused = {0}, jumps = {0};
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (size_t i = 0; i < nv; i++)
+      exec_vector(&x, &vs[i], &plain, &fused);
+    exec_jumps(&x, &jumps);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    fprintf(stderr,
+            "core: exec %-12s plain %d/%d  push1/push4 %d/%d  jumps %d/%d  "
+            "(%.1f s)\n",
+            tiers[tier], plain.total - plain.bad, plain.total,
+            fused.total - fused.bad, fused.total, jumps.total - jumps.bad,
+            jumps.total,
+            (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9);
+  }
+  free(vs);
+  CHECK(gw_init(g));
+  // 3. Prove the tier modes and fused handlers are really exercised: the
+  // trace module in dispatch-profile mode counts kind 1 (scheduled) and kind 2
+  // (Tier 0) dispatches per handler id.
+  GW *t = gw_open("guillotine_trace");
+  CHECK(t != NULL);
+  for (int tier = 0; t && tier < 3; tier++) {
+    DispatchCount dc = {0};
+    t->hooks = (GwHooks){.prof = count_dispatch, .ctx = &dc};
+    Exec x = {t, tier, EXEC_REINIT, 2};
+    // 7 + 5 (PUSH1 a, ADD) executed twice so adaptive mode may promote.
+    Vec add = {0x01, u256_u64(7), u256_u64(5), u256_u64(0), u256_u64(12)};
+    Tally plain = {0}, fused = {0};
+    exec_vector(&x, &add, &plain, &fused);
+    exec_vector(&x, &add, &plain, &fused);
+    fprintf(stderr,
+            "core: dispatch census %-12s tier0=%llu scheduled=%llu "
+            "PUSH_ADD(280)=%llu ok=%d/%d\n",
+            tier == 0 ? "adaptive" : tier == 1 ? "tier0" : "tier1-forced",
+            (unsigned long long)dc.tier0, (unsigned long long)dc.scheduled,
+            (unsigned long long)dc.handler[280],
+            plain.total + fused.total - plain.bad - fused.bad,
+            plain.total + fused.total);
+    CHECK(plain.bad + fused.bad == 0);
+    if (tier == 1)
+      CHECK(dc.scheduled == 0 && dc.tier0 > 0);
+    if (tier == 2)
+      CHECK(dc.scheduled > 0 && dc.handler[280] > 0);
+  }
+  gw_close(t);
   // keccak256 export against the host Keccak at block boundaries.
   uint8_t data[1024], want[32], got[32];
   for (int i = 0; i < 1024; i++)
