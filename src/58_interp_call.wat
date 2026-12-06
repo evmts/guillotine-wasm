@@ -247,7 +247,14 @@
   (if (i32.ne (global.get $rs) (i32.const 1)) (then
     (call $revert (local.get $mark))
     (global.set $logs_len (local.get $logmark))
-    (global.set $refund (local.get $refund0))))
+    (global.set $refund (local.get $refund0))
+    ;; Consensus quirk (mainnet block 2,675,119): a failed call to the
+    ;; RIPEMD-160 precompile still leaves the account touched, so an existing
+    ;; empty 0x03 is cleared at the end of the transaction.
+    (if (i32.and (i32.eq (local.get $id) (i32.const 3))
+          (i32.or (i32.eq (local.get $op) (i32.const 0xf1)) (i32.eq (local.get $op) (i32.const 0xfa))))
+      (then (if (i32.load8_u offset=76 (local.get $self))
+        (then (i32.store8 offset=80 (local.get $self) (i32.const 1))))))))
   (local.get $gas))
 
 ;; ---- CALL, CALLCODE, DELEGATECALL, STATICCALL ----

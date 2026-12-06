@@ -10,9 +10,14 @@
   (i64.eqz (i64.or (i64.or (i64.load (local.get $p)) (i64.load offset=8 (local.get $p)))
     (i64.or (i64.load offset=16 (local.get $p)) (i64.load offset=24 (local.get $p))))))
 
-;; Blob base fee: fake_exponential(1, excess, fraction) of EIP-4844, saturating.
+;; Blob base fee: fake_exponential(1, excess, fraction) of EIP-4844.
+;;   total = 0; term = d; i = 1
+;;   while term > 0: total += term; term = term * excess / (d * i); i += 1
+;;   fee = total / d
+;; term * excess is formed at 512 bits and divided limb by limb, so the result
+;; is exact whenever it fits a U256. A term or total past 2^256 saturates.
 (func (export "env_blobfee")
-  (local $d i64) (local $i i64)
+  (local $d i64) (local $i i64) (local $dv i64) (local $r i64) (local $q i64) (local $j i32) (local $sat i32)
   (local $e0 i64) (local $e1 i64) (local $e2 i64) (local $e3 i64)
   (local $s0 i64) (local $s1 i64) (local $s2 i64) (local $s3 i64)
   (local $m0 i64) (local $m1 i64) (local $m2 i64) (local $m3 i64)
@@ -24,21 +29,34 @@
   (local.set $i (i64.const 1))
   (block $done (loop $term
     (br_if $done (i64.eqz (i64.or (i64.or (local.get $m0) (local.get $m1)) (i64.or (local.get $m2) (local.get $m3)))))
-    (if (i64.ne (i64.const 0) (i64.or (i64.or (local.get $e0) (local.get $e1)) (i64.or (local.get $e2) (local.get $e3))))
-      (then
-        ;; term * excess would overflow: saturate.
-        (call $udivrem (i64.const -1) (i64.const -1) (i64.const -1) (i64.const -1) (local.get $e0) (local.get $e1) (local.get $e2) (local.get $e3) (i32.const 0))
-        (local.set $x3) (local.set $x2) (local.set $x1) (local.set $x0)
-        (if (call $lt256 (local.get $x0) (local.get $x1) (local.get $x2) (local.get $x3) (local.get $m0) (local.get $m1) (local.get $m2) (local.get $m3)) (then
-          (i64.store (i32.const 0x10120) (i64.const -1)) (i64.store (i32.const 0x10128) (i64.const -1))
-          (i64.store (i32.const 0x10130) (i64.const -1)) (i64.store (i32.const 0x10138) (i64.const -1))
-          (return)))))
-    (call $add256 (local.get $s0) (local.get $s1) (local.get $s2) (local.get $s3) (local.get $m0) (local.get $m1) (local.get $m2) (local.get $m3)) (local.set $s3) (local.set $s2) (local.set $s1) (local.set $s0)
-    (call $mul256 (local.get $m0) (local.get $m1) (local.get $m2) (local.get $m3) (local.get $e0) (local.get $e1) (local.get $e2) (local.get $e3)) (local.set $x3) (local.set $x2) (local.set $x1) (local.set $x0)
-    (call $udivrem (local.get $x0) (local.get $x1) (local.get $x2) (local.get $x3) (i64.mul (local.get $d) (local.get $i)) (i64.const 0) (i64.const 0) (i64.const 0) (i32.const 0))
-    (local.set $m3) (local.set $m2) (local.set $m1) (local.set $m0)
+    (call $add256 (local.get $s0) (local.get $s1) (local.get $s2) (local.get $s3) (local.get $m0) (local.get $m1) (local.get $m2) (local.get $m3)) (local.set $x3) (local.set $x2) (local.set $x1) (local.set $x0)
+    (if (call $lt256 (local.get $x0) (local.get $x1) (local.get $x2) (local.get $x3) (local.get $s0) (local.get $s1) (local.get $s2) (local.get $s3)) (then (local.set $sat (i32.const 1)) (br $done)))
+    (local.set $s0 (local.get $x0)) (local.set $s1 (local.get $x1))
+    (local.set $s2 (local.get $x2)) (local.set $s3 (local.get $x3))
+    ;; term = term * excess / (d * i): eight product limbs at 0x221c0, long
+    ;; division by the one-limb divisor from the top limb down.
+    (call $mul512 (local.get $m0) (local.get $m1) (local.get $m2) (local.get $m3) (local.get $e0) (local.get $e1) (local.get $e2) (local.get $e3) (i32.const 0x221c0))
+    (local.set $dv (i64.mul (local.get $d) (local.get $i)))
+    (local.set $r (i64.const 0))
+    (local.set $j (i32.const 56))
+    (loop $limb
+      (call $div128 (local.get $r) (i64.load (i32.add (i32.const 0x221c0) (local.get $j))) (local.get $dv))
+      (local.set $r) (local.set $q)
+      (i64.store (i32.add (i32.const 0x221c0) (local.get $j)) (local.get $q))
+      (local.set $j (i32.sub (local.get $j) (i32.const 8)))
+      (br_if $limb (i32.ge_s (local.get $j) (i32.const 0))))
+    (if (i64.ne (i64.const 0) (i64.or
+          (i64.or (i64.load (i32.const 0x221e0)) (i64.load (i32.const 0x221e8)))
+          (i64.or (i64.load (i32.const 0x221f0)) (i64.load (i32.const 0x221f8)))))
+      (then (local.set $sat (i32.const 1)) (br $done)))
+    (local.set $m0 (i64.load (i32.const 0x221c0))) (local.set $m1 (i64.load (i32.const 0x221c8)))
+    (local.set $m2 (i64.load (i32.const 0x221d0))) (local.set $m3 (i64.load (i32.const 0x221d8)))
     (local.set $i (i64.add (local.get $i) (i64.const 1)))
     (br $term)))
+  (if (local.get $sat) (then
+    (i64.store (i32.const 0x10120) (i64.const -1)) (i64.store (i32.const 0x10128) (i64.const -1))
+    (i64.store (i32.const 0x10130) (i64.const -1)) (i64.store (i32.const 0x10138) (i64.const -1))
+    (return)))
   (call $udivrem (local.get $s0) (local.get $s1) (local.get $s2) (local.get $s3) (local.get $d) (i64.const 0) (i64.const 0) (i64.const 0) (i32.const 0))
   (local.set $x3) (local.set $x2) (local.set $x1) (local.set $x0)
   (i64.store (i32.const 0x10120) (local.get $x0)) (i64.store (i32.const 0x10128) (local.get $x1))
