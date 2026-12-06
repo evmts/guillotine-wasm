@@ -967,6 +967,10 @@ static void count_dispatch(void *ctx, int32_t kind, int32_t id) {
   }
 }
 
+static long fuzz_count;
+static uint64_t fuzz_seed = 1;
+#include "../tests/fuzz.inc"
+
 static void *core_tests(void *arg) {
   (void)arg;
   GW *g = gw_open("guillotine");
@@ -1062,6 +1066,17 @@ static void *core_tests(void *arg) {
     if (tier == 2)
       CHECK(dc.scheduled > 0 && dc.handler[280] > 0);
   }
+  // 4. Tier-differential fuzzing of random programs (--fuzz N --seed S).
+  if (fuzz_count > 0) {
+    if (t)
+      fuzz_census(t, fuzz_seed, fuzz_count < 2000 ? fuzz_count : 2000);
+    GW *gt1 = gw_open("guillotine"), *gad = gw_open("guillotine");
+    CHECK(gt1 && gad);
+    if (gt1 && gad)
+      fuzz_tests(g, gt1, gad, fuzz_seed, fuzz_count);
+    gw_close(gt1);
+    gw_close(gad);
+  }
   gw_close(t);
   // keccak256 export against the host Keccak at block boundaries.
   uint8_t data[1024], want[32], got[32];
@@ -1087,8 +1102,12 @@ int main(int argc, char **argv) {
       core = true;
     else if (!strcmp(argv[i], "--vectors") && i + 1 < argc)
       vector_file = argv[++i];
+    else if (!strcmp(argv[i], "--fuzz") && i + 1 < argc)
+      fuzz_count = atol(argv[++i]);
+    else if (!strcmp(argv[i], "--seed") && i + 1 < argc)
+      fuzz_seed = strtoull(argv[++i], NULL, 0);
     else {
-      fprintf(stderr, "usage: guillotine_wasm_tests [--embed] [--core [--vectors file]]\n");
+      fprintf(stderr, "usage: guillotine_wasm_tests [--embed] [--core [--vectors file] [--fuzz N [--seed S]]]\n");
       return 2;
     }
   }
