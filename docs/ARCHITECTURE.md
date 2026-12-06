@@ -17,7 +17,7 @@ Required Wasm features: tail calls, SIMD, bulk memory, multi-value, wide arithme
 
 ## Linear memory
 
-One 4 GiB memory with fixed regions. Every allocator checks its region end and traps on exhaustion. `verify/prove_regions.py` proves the regions disjoint.
+One 4 GiB memory with fixed regions. Fixed record allocations trap on exhaustion. Schedule allocation can fail and leave code in Tier 0. `verify/safety.py` checks region ordering and selected allocation paths.
 
 ```
 0x00010000  ENV, TX, RESULT blocks          host <-> core (host/abi.h)
@@ -42,7 +42,7 @@ One 4 GiB memory with fixed regions. Every allocator checks its region end and t
 
 - **U256**: four `i64` limbs, least significant first. Stack words and record fields are stored that way; MLOAD, MSTORE and PUSH convert to and from big-endian with a 16-byte SIMD shuffle.
 - **Account record**: address, balance, nonce, code object pointer, flags (exists, warm, created, destroyed, touched), head of its slot list.
-- **Slot record**: key, current value, original value, transient value, owner, warm flag. One probe of the slot index answers SLOAD, SSTORE, TLOAD, TSTORE and the EIP-2929 access check.
+- **Slot record**: key, current value, original value, transient value, owner, warm flag. A 64-entry memo at `0x34000` indexes by the low six key bits. Hits compare the owner and full key, then read the live record. World reset clears the memo. One probe of the slot index answers SLOAD, SSTORE, TLOAD, TSTORE and the EIP-2929 access check.
 - **Journal**: every state write first saves the old bytes. A revert replays the journal backwards to the frame's mark. Records are never freed inside a transaction, so journal entries can hold raw pointers.
 - **Code object**: length, cached hash, heat counter, schedule pointer, then the bytes followed by 64 zero bytes, so reading a PUSH immediate past the end needs no bounds check.
 
@@ -54,7 +54,7 @@ One 4 GiB memory with fixed regions. Every allocator checks its region end and t
 
 - Hot handlers are inline in the loop.
 - Other handlers are functions in the table `$T`. The loop passes them the state as arguments; they write the state for the next item to the machine record (`$next`) or end the frame.
-- No local is live across any call in `$run`: the state is written to the machine record before the call and read back after. Without that, the compiler spills the loop state around every call.
+- The out-of-line dispatch path saves state to the machine record and reloads it after the call to limit register spills. Inline arithmetic can call wide helpers directly.
 
 ### Tier 0
 
@@ -70,7 +70,7 @@ When a code object's heat reaches one unit per 512 bytes it gets a schedule: a m
 
 - Every basic block starts with a `BEGIN` item holding the words the block needs, its peak growth and its static gas. One comparison pair checks the stack for the whole block and one subtraction charges its gas. Blocks end at opcodes that observe gas (GAS, SSTORE, calls, creates) and at control flow.
 - Static jump targets are resolved at compile time. A landing runs the target's `BEGIN` check inline.
-- Opcode sequences fuse into superinstructions; the list is at the top of 60_fusion.wat. A fused item accounts for each of its opcodes in the block's gas and stack bounds.
+- Opcode sequences fuse into superinstructions; the list is at the top of 60_fusion.wat. A fused item accounts for each of its opcodes in the block's gas and stack bounds. `DUP1_SWAP2_MUL` specializes small products. `PUSH_SWAP1_DIV` stores a reciprocal in a second item for nonzero u32 divisors and corrects the high product for u64 dividends.
 
 ### Tier modes
 
@@ -84,8 +84,8 @@ When a code object's heat reaches one unit per 512 bytes it gets a schedule: a m
 
 ## Hashing and precompiles
 
-Keccak-256, SHA-256 and RIPEMD-160 are in the core (20_keccak.wat, 65_hash.wat); identity is a memory copy. ECRECOVER, MODEXP, BN254, BLAKE2F, KZG, BLS12-381 and P256VERIFY are host imports (`host/pre.c`) linked against secp256k1, GMP, mcl, c-kzg, blst and OpenSSL.
+Keccak-256 and RIPEMD-160 run in the core. Keccak has an empty digest shortcut and direct 32- and 64-byte block setup. SHA-256 uses OpenSSL via the crypto import. Identity is a memory copy. ECRECOVER, MODEXP, BN254, BLAKE2F, KZG, BLS12-381 and P256VERIFY are host imports (`host/pre.c`) linked against secp256k1, GMP, mcl, c-kzg, blst and OpenSSL.
 
 ## Host
 
-`host/` embeds the module with the Wasmtime C API: `guillotine-wasm-eest` (parallel state-test runner, computes the state root from the account and slot records), `guillotine-wasm-bench` (benchmark CLI with `--trace` and `--trace-profile`), and `guillotine_wasm_tests`. The host contains no EVM semantics: it loads JSON, writes the ENV and TX blocks, recovers signers, and checks results.
+`host/` embeds the module with the Wasmtime C API: `guillotine-wasm-eest` (parallel state-test runner, computes the state root from the account and slot records), `guillotine-wasm-bench` (benchmark CLI with `--trace` and `--trace-profile`), and `guillotine_wasm_tests`. The host handles precompile pricing for imported functions and embeds the core. In particular, it loads JSON, writes the ENV and TX blocks, recovers signers, and checks results.

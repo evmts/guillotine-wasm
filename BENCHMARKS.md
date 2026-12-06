@@ -1,6 +1,6 @@
 # Benchmarks
 
-All numbers come from one Cloudflare container run (4 vCPU AMD EPYC, 12 GiB) of
+The main tables come from Cloudflare job `c8c98017169aa4a657669cef` (4 vCPU) running
 `scripts/compare.py`, which times `guillotine-wasm-bench` and the Zig reference
 `guillotine-compare` back to back on each of the 45 canonical workloads.
 
@@ -8,8 +8,8 @@ All numbers come from one Cloudflare container run (4 vCPU AMD EPYC, 12 GiB) of
 
 | Mode | Geometric mean | Median | Workloads faster than Zig | Parity |
 | --- | ---: | ---: | ---: | ---: |
-| warm | 0.712x | 0.716x | 7 / 45 | 45 / 45 |
-| cold | 0.671x | 0.699x | 7 / 45 | 45 / 45 |
+| warm | 0.756x | 0.731x | 9 / 45 | 45 / 45 |
+| cold | 0.728x | 0.692x | 6 / 45 | 45 / 45 |
 
 Every row matches the reference exactly on `success`, `gas_used` and
 `output_hex` (90 / 90). Each cell is the median of 21 samples after 3 warmup
@@ -28,107 +28,143 @@ that has run the contracts before. `cold` starts every sample with an empty
 code cache, so it includes Tier 0 execution, JUMPDEST proofs and compilation.
 Only the message call is timed; loading the pre-state is not.
 
+## Changes measured against the prior core
+
+The clean run fell short of the 0.85–1.00x target in both modes. SHA-256 now takes
+1,129 ns warm against Zig's 980 ns. The new path uses OpenSSL through the existing
+crypto import. The core retains its hand-written Wasm implementation of Keccak,
+with shortcuts for empty, 32-byte and 64-byte inputs. Tier 1 adds
+`DUP1_SWAP2_MUL` and `PUSH_SWAP1_DIV` with a precomputed reciprocal and a
+wide fallback. The existing fused memory, shift and comparison handlers remain enabled.
+
+A separate paired run used the WAT from `77b67262` and the current WAT with
+the same host in one container, 11 samples and three warmups. Ratios here are
+**prior time divided by current time**. Both engines matched Zig on all 90 cases.
+The aggregate warm gain was 6%. Cold performance was essentially flat.
+
+| Workload | Warm gain | Cold gain |
+| --- | ---: | ---: |
+| All 45, geometric mean | 1.060x | 0.993x |
+| precompile_sha256 | 3.706x | 3.744x |
+| factorial | 2.246x | 1.164x |
+| loop_arithmetic | 1.263x | 1.616x |
+| curve_3pool | 1.199x | 0.845x |
+| curve_tricrypto2 | 1.317x | 1.110x |
+| loop_storage | 0.629x | 0.718x |
+| loop_keccak_unique | 0.681x | 1.043x |
+| onchain_lm_v2 | 1.030x | 1.013x |
+
+The storage and unique-key Keccak regressions need further profiling.
+Isolating the 64-entry slot memo in five runs of 101 samples each gave median
+warm/cold gains of 1.138x/0.987x on storage and 1.093x/1.099x on transient
+storage. That experiment does not explain the full-build slowdown.
+
+Cranelift SPEED_AND_SIZE relative to SPEED gave 0.984x warm and 1.052x cold
+in a nine-sample experiment with 90/90 parity. The default remains SPEED.
+The earlier tail-call experiment below informed the decision to retain
+`br_table`. Tail calls were not remeasured in this run.
+
 ## Warm mode
 
-| Workload | Gas used | Zig | guillotine-wasm | Speed vs Zig |
+| Workload | Gas used | Zig (ns) | guillotine-wasm (ns) | Speed vs Zig |
 | --- | ---: | ---: | ---: | ---: |
-| `counter` | 43,363 | 820 ns | 430 ns | 1.91x |
-| `airdrop` | 23,435 | 520 ns | 340 ns | 1.53x |
-| `deep_call_revert` | 745,513 | 11.72 µs | 7.74 µs | 1.51x |
-| `bswap64_opt` | 21,836 | 910 ns | 610 ns | 1.49x |
-| `cold_large_contract` | 21,036 | 340 ns | 249 ns | 1.36x |
-| `bswap64` | 21,986 | 920 ns | 690 ns | 1.33x |
-| `seaport` | 24,051 | 850 ns | 770 ns | 1.10x |
-| `precompile_modexp` | 3,699,628 | 1.11 ms | 1.11 ms | 1.00x |
-| `uniswap_v2_pair` | 23,568 | 580 ns | 589 ns | 0.98x |
-| `loop_create2_deploy` | 1,103,743 | 60.95 µs | 62.11 µs | 0.98x |
-| `fiat_token` | 23,445 | 500 ns | 520 ns | 0.96x |
-| `usdt` | 41,285 | 3.77 µs | 4.06 µs | 0.93x |
-| `precompile_kzg` | 73,988 | 1.00 ms | 1.08 ms | 0.93x |
-| `usdc_proxy` | 25,644 | 560 ns | 610 ns | 0.92x |
-| `univ2_router` | 22,601 | 640 ns | 770 ns | 0.83x |
-| `uniswap_v4_pool_manager` | 100,521 | 5.85 µs | 7.25 µs | 0.81x |
-| `aggregation_router_v6` | 321,324 | 162.40 µs | 202.04 µs | 0.80x |
-| `precompile_p256verify` | 30,460 | 40.58 µs | 54.50 µs | 0.74x |
-| `precompile_bn254_pairing` | 140,120 | 548.34 µs | 748.09 µs | 0.73x |
-| `loop_keccak_unique` | 199,200 | 626.91 µs | 857.39 µs | 0.73x |
-| `entry_point_v0_7` | 251,245 | 161.61 µs | 221.32 µs | 0.73x |
-| `precompile_ecrecover` | 25,676 | 29.05 µs | 39.98 µs | 0.73x |
-| `loop_staticcall` | 68,576 | 26.19 µs | 36.58 µs | 0.72x |
-| `universal_router` | 116,932 | 41.92 µs | 61.78 µs | 0.68x |
-| `loop_transient_storage` | 540,116 | 68.03 µs | 102.90 µs | 0.66x |
-| `balancer_vault` | 77,348 | 36.61 µs | 55.46 µs | 0.66x |
-| `erc20_transfer` | 13,529,850 | 5.68 ms | 8.62 ms | 0.66x |
-| `push0_proxy` | 23,652 | 380 ns | 590 ns | 0.64x |
-| `precompile_bls12_381` | 29,320 | 2.92 µs | 4.67 µs | 0.62x |
-| `fibonacci` | 84,203 | 13.60 µs | 21.96 µs | 0.62x |
-| `uniswap_v3_pool` | 79,765 | 8.91 µs | 14.53 µs | 0.61x |
-| `hash_10k` | 2,572,907 | 2.97 ms | 4.97 ms | 0.60x |
-| `weth` | 51,318 | 1.77 µs | 3.00 µs | 0.59x |
-| `onchain_lm_v2` | 456,640,284 | 142.31 ms | 245.62 ms | 0.58x |
-| `loop_memory` | 143,910 | 42.17 µs | 78.05 µs | 0.54x |
-| `snailtracer` | 205,087,902 | 32.62 ms | 60.86 ms | 0.54x |
-| `burntpix` | 92,399,448 | 20.60 ms | 38.87 ms | 0.53x |
-| `loop_storage` | 427,409 | 19.86 µs | 37.96 µs | 0.52x |
-| `curve_stableswap` | 157,780 | 36.85 µs | 82.84 µs | 0.45x |
-| `curve_3pool` | 55,057 | 7.98 µs | 20.32 µs | 0.39x |
-| `factorial` | 87,203 | 8.42 µs | 22.16 µs | 0.38x |
-| `succinct_staking` | 49,735 | 4.16 µs | 11.03 µs | 0.38x |
-| `loop_arithmetic` | 154,141 | 56.53 µs | 166.05 µs | 0.34x |
-| `curve_tricrypto2` | 100,307 | 20.31 µs | 64.28 µs | 0.32x |
-| `precompile_sha256` | 61,900 | 1.00 µs | 4.55 µs | 0.22x |
+| `cold_large_contract` | 21,036 | 330 | 110 | 3.000x |
+| `counter` | 43,363 | 620 | 270 | 2.296x |
+| `deep_call_revert` | 745,513 | 16,110 | 7,591 | 2.122x |
+| `airdrop` | 23,435 | 511 | 340 | 1.503x |
+| `fiat_token` | 23,445 | 490 | 349 | 1.404x |
+| `loop_create2_deploy` | 1,103,743 | 62,810 | 50,370 | 1.247x |
+| `bswap64_opt` | 21,836 | 620 | 550 | 1.127x |
+| `usdc_proxy` | 25,644 | 780 | 720 | 1.083x |
+| `uniswap_v2_pair` | 23,568 | 570 | 550 | 1.036x |
+| `precompile_modexp` | 3,699,628 | 1,118,521 | 1,183,201 | 0.945x |
+| `usdt` | 41,285 | 3,330 | 3,540 | 0.941x |
+| `precompile_kzg` | 73,988 | 949,751 | 1,039,401 | 0.914x |
+| `push0_proxy` | 23,652 | 540 | 600 | 0.900x |
+| `seaport` | 24,051 | 1,070 | 1,200 | 0.892x |
+| `precompile_sha256` | 61,900 | 980 | 1,129 | 0.868x |
+| `bswap64` | 21,986 | 931 | 1,080 | 0.862x |
+| `universal_router` | 116,932 | 39,910 | 47,489 | 0.840x |
+| `uniswap_v4_pool_manager` | 100,521 | 5,730 | 6,960 | 0.823x |
+| `precompile_p256verify` | 30,460 | 39,730 | 50,230 | 0.791x |
+| `precompile_bn254_pairing` | 140,120 | 494,421 | 641,510 | 0.771x |
+| `precompile_bls12_381` | 29,320 | 2,800 | 3,640 | 0.769x |
+| `erc20_transfer` | 13,529,850 | 5,640,685 | 7,572,107 | 0.745x |
+| `aggregation_router_v6` | 321,324 | 135,291 | 185,021 | 0.731x |
+| `entry_point_v0_7` | 251,245 | 131,980 | 185,481 | 0.712x |
+| `loop_keccak_unique` | 199,200 | 632,720 | 892,660 | 0.709x |
+| `factorial` | 87,203 | 13,040 | 18,669 | 0.698x |
+| `hash_10k` | 2,572,907 | 3,280,973 | 4,843,005 | 0.677x |
+| `precompile_ecrecover` | 25,676 | 22,011 | 33,710 | 0.653x |
+| `weth` | 51,318 | 1,710 | 2,660 | 0.643x |
+| `balancer_vault` | 77,348 | 45,620 | 73,370 | 0.622x |
+| `succinct_staking` | 49,735 | 3,460 | 5,580 | 0.620x |
+| `loop_transient_storage` | 540,116 | 63,410 | 109,800 | 0.578x |
+| `onchain_lm_v2` | 456,640,284 | 128,995,294 | 227,069,499 | 0.568x |
+| `burntpix` | 92,399,448 | 18,728,656 | 33,805,850 | 0.554x |
+| `loop_storage` | 427,409 | 19,160 | 36,810 | 0.521x |
+| `snailtracer` | 205,087,902 | 29,131,676 | 57,080,670 | 0.510x |
+| `loop_memory` | 143,910 | 38,560 | 80,460 | 0.479x |
+| `fibonacci` | 84,203 | 10,120 | 21,970 | 0.461x |
+| `univ2_router` | 22,601 | 630 | 1,369 | 0.460x |
+| `loop_staticcall` | 68,576 | 18,980 | 42,600 | 0.446x |
+| `uniswap_v3_pool` | 79,765 | 6,631 | 15,251 | 0.435x |
+| `curve_3pool` | 55,057 | 8,830 | 20,700 | 0.427x |
+| `curve_tricrypto2` | 100,307 | 26,290 | 66,420 | 0.396x |
+| `loop_arithmetic` | 154,141 | 59,890 | 160,300 | 0.374x |
+| `curve_stableswap` | 157,780 | 34,670 | 98,831 | 0.351x |
 
 ## Cold mode
 
-| Workload | Gas used | Zig | guillotine-wasm | Speed vs Zig |
+| Workload | Gas used | Zig (ns) | guillotine-wasm (ns) | Speed vs Zig |
 | --- | ---: | ---: | ---: | ---: |
-| `deep_call_revert` | 745,513 | 129.47 µs | 9.03 µs | 14.34x |
-| `cold_large_contract` | 21,036 | 460 ns | 180 ns | 2.56x |
-| `counter` | 43,363 | 851 ns | 490 ns | 1.74x |
-| `airdrop` | 23,435 | 1.25 µs | 910 ns | 1.37x |
-| `precompile_p256verify` | 30,460 | 62.67 µs | 48.33 µs | 1.30x |
-| `loop_create2_deploy` | 1,103,743 | 64.02 µs | 53.47 µs | 1.20x |
-| `aggregation_router_v6` | 321,324 | 322.93 µs | 319.95 µs | 1.01x |
-| `precompile_bls12_381` | 29,320 | 3.62 µs | 3.76 µs | 0.96x |
-| `fiat_token` | 23,445 | 770 ns | 830 ns | 0.93x |
-| `precompile_bn254_pairing` | 140,120 | 562.81 µs | 639.81 µs | 0.88x |
-| `seaport` | 24,051 | 1.09 µs | 1.26 µs | 0.86x |
-| `weth` | 51,318 | 2.74 µs | 3.18 µs | 0.86x |
-| `loop_transient_storage` | 540,116 | 85.00 µs | 103.95 µs | 0.82x |
-| `loop_storage` | 427,409 | 35.33 µs | 43.43 µs | 0.81x |
-| `universal_router` | 116,932 | 88.93 µs | 109.74 µs | 0.81x |
-| `bswap64_opt` | 21,836 | 1.03 µs | 1.29 µs | 0.80x |
-| `usdc_proxy` | 25,644 | 1.03 µs | 1.30 µs | 0.79x |
-| `uniswap_v2_pair` | 23,568 | 1.32 µs | 1.78 µs | 0.74x |
-| `erc20_transfer` | 13,529,850 | 6.22 ms | 8.43 ms | 0.74x |
-| `curve_tricrypto2` | 100,307 | 81.70 µs | 113.52 µs | 0.72x |
-| `precompile_modexp` | 3,699,628 | 1.12 ms | 1.56 ms | 0.71x |
-| `bswap64` | 21,986 | 1.02 µs | 1.46 µs | 0.70x |
-| `precompile_kzg` | 73,988 | 826.26 µs | 1.18 ms | 0.70x |
-| `precompile_ecrecover` | 25,676 | 22.50 µs | 32.51 µs | 0.69x |
-| `entry_point_v0_7` | 251,245 | 218.78 µs | 332.16 µs | 0.66x |
-| `succinct_staking` | 49,735 | 18.32 µs | 28.68 µs | 0.64x |
-| `burntpix` | 92,399,448 | 23.00 ms | 37.03 ms | 0.62x |
-| `snailtracer` | 205,087,902 | 35.59 ms | 58.96 ms | 0.60x |
-| `loop_keccak_unique` | 199,200 | 583.48 µs | 967.44 µs | 0.60x |
-| `onchain_lm_v2` | 456,640,284 | 141.68 ms | 235.84 ms | 0.60x |
-| `loop_staticcall` | 68,576 | 19.79 µs | 33.06 µs | 0.60x |
-| `push0_proxy` | 23,652 | 510 ns | 950 ns | 0.54x |
-| `balancer_vault` | 77,348 | 63.14 µs | 134.18 µs | 0.47x |
-| `usdt` | 41,285 | 4.80 µs | 10.20 µs | 0.47x |
-| `fibonacci` | 84,203 | 10.44 µs | 23.02 µs | 0.45x |
-| `hash_10k` | 2,572,907 | 3.52 ms | 8.81 ms | 0.40x |
-| `curve_stableswap` | 157,780 | 38.23 µs | 97.14 µs | 0.39x |
-| `uniswap_v3_pool` | 79,765 | 11.70 µs | 33.21 µs | 0.35x |
-| `univ2_router` | 22,601 | 1.37 µs | 4.16 µs | 0.33x |
-| `factorial` | 87,203 | 9.00 µs | 31.71 µs | 0.28x |
-| `loop_arithmetic` | 154,141 | 53.07 µs | 202.32 µs | 0.26x |
-| `uniswap_v4_pool_manager` | 100,521 | 6.20 µs | 24.17 µs | 0.26x |
-| `curve_3pool` | 55,057 | 12.05 µs | 49.28 µs | 0.24x |
-| `loop_memory` | 143,910 | 33.91 µs | 140.26 µs | 0.24x |
-| `precompile_sha256` | 61,900 | 1.06 µs | 6.44 µs | 0.17x |
+| `deep_call_revert` | 745,513 | 135,480 | 9,030 | 15.003x |
+| `counter` | 43,363 | 910 | 560 | 1.625x |
+| `cold_large_contract` | 21,036 | 470 | 320 | 1.469x |
+| `airdrop` | 23,435 | 1,300 | 990 | 1.313x |
+| `uniswap_v2_pair` | 23,568 | 1,400 | 1,209 | 1.158x |
+| `loop_create2_deploy` | 1,103,743 | 58,790 | 57,730 | 1.018x |
+| `precompile_ecrecover` | 25,676 | 28,980 | 30,780 | 0.942x |
+| `seaport` | 24,051 | 1,090 | 1,170 | 0.932x |
+| `precompile_sha256` | 61,900 | 1,050 | 1,130 | 0.929x |
+| `succinct_staking` | 49,735 | 22,000 | 24,160 | 0.911x |
+| `universal_router` | 116,932 | 74,220 | 81,480 | 0.911x |
+| `precompile_modexp` | 3,699,628 | 1,357,981 | 1,495,902 | 0.908x |
+| `loop_storage` | 427,409 | 34,010 | 37,760 | 0.901x |
+| `precompile_bn254_pairing` | 140,120 | 534,031 | 630,830 | 0.847x |
+| `precompile_kzg` | 73,988 | 1,066,451 | 1,260,101 | 0.846x |
+| `aggregation_router_v6` | 321,324 | 259,690 | 312,911 | 0.830x |
+| `entry_point_v0_7` | 251,245 | 237,730 | 291,791 | 0.815x |
+| `usdc_proxy` | 25,644 | 1,080 | 1,340 | 0.806x |
+| `bswap64_opt` | 21,836 | 1,000 | 1,250 | 0.800x |
+| `fiat_token` | 23,445 | 809 | 1,070 | 0.756x |
+| `balancer_vault` | 77,348 | 71,480 | 96,670 | 0.739x |
+| `hash_10k` | 2,572,907 | 3,420,703 | 4,923,424 | 0.695x |
+| `erc20_transfer` | 13,529,850 | 6,584,846 | 9,519,519 | 0.692x |
+| `weth` | 51,318 | 2,200 | 3,180 | 0.692x |
+| `bswap64` | 21,986 | 971 | 1,460 | 0.665x |
+| `precompile_p256verify` | 30,460 | 45,440 | 68,900 | 0.660x |
+| `burntpix` | 92,399,448 | 21,356,808 | 33,604,299 | 0.636x |
+| `fibonacci` | 84,203 | 15,740 | 24,780 | 0.635x |
+| `push0_proxy` | 23,652 | 510 | 840 | 0.607x |
+| `onchain_lm_v2` | 456,640,284 | 130,903,316 | 218,490,172 | 0.599x |
+| `snailtracer` | 205,087,902 | 34,365,870 | 58,182,711 | 0.591x |
+| `univ2_router` | 22,601 | 1,370 | 2,410 | 0.568x |
+| `precompile_bls12_381` | 29,320 | 2,869 | 5,290 | 0.542x |
+| `loop_keccak_unique` | 199,200 | 569,530 | 1,072,511 | 0.531x |
+| `usdt` | 41,285 | 3,330 | 6,410 | 0.520x |
+| `curve_tricrypto2` | 100,307 | 61,150 | 121,951 | 0.501x |
+| `loop_transient_storage` | 540,116 | 64,000 | 131,761 | 0.486x |
+| `loop_staticcall` | 68,576 | 19,840 | 43,340 | 0.458x |
+| `loop_arithmetic` | 154,141 | 56,380 | 130,520 | 0.432x |
+| `curve_3pool` | 55,057 | 19,630 | 46,950 | 0.418x |
+| `curve_stableswap` | 157,780 | 36,951 | 92,080 | 0.401x |
+| `factorial` | 87,203 | 9,610 | 24,900 | 0.386x |
+| `uniswap_v4_pool_manager` | 100,521 | 6,100 | 17,450 | 0.350x |
+| `uniswap_v3_pool` | 79,765 | 13,590 | 41,950 | 0.324x |
+| `loop_memory` | 143,910 | 37,070 | 122,490 | 0.303x |
 
-## Per-opcode cost
+## Per-opcode cost from the earlier build
 
 `tests/microbench.py` runs 2,000 iterations of one opcode sequence and reports
 nanoseconds per iteration above an empty counting loop (the `empty` row is the
@@ -176,7 +212,7 @@ near-zero cells are below the noise floor.
 | `dup_swap` | -7.7 ns | -2.8 ns |
 | `jump` | 11.6 ns | 0.9 ns |
 
-## What moved the numbers
+## Earlier optimization experiments
 
 Each row was measured with both builds in one container (`scripts/ab.sh` for
 workloads, `tests/microbench.py` for single opcodes).
@@ -204,7 +240,3 @@ workloads, `tests/microbench.py` for single opcodes).
 - **Out-of-line handlers.** SLOAD, SSTORE, KECCAK256, copies, calls and logs
   leave the loop through an indirect call and reload the state: 8 to 10 ns
   each on top of the work.
-- **SHA-256** is scalar WebAssembly; the reference uses SHA-NI
-  (`precompile_sha256` 0.2x).
-- Calls, creates, reverts and tiny transactions are already at or above the
-  reference (`deep_call_revert`, `loop_create2_deploy`, `counter`, `airdrop`).

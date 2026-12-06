@@ -316,7 +316,7 @@ static void on_prof(void *ctx, int32_t kind, int32_t id) {
     if (p->depth)
       p->depth--;
     break;
-  case 10: // precompile call (all ids, including 2..4 run in wasm)
+  case 10: // precompile call (all ids, including 3 and 4 run in wasm)
     if (id >= 0 && id <= 256)
       p->pre[id]++;
     break;

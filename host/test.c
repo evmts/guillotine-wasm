@@ -461,7 +461,9 @@ static void test_precompile_empty(void) {
   for (size_t i = 0; i < sizeof(ids) / sizeof(*ids); i++)
     CHECK((pc(Osaka, ids[i], &empty, 100000, &out) >= 0) == (ids[i] <= 8));
   CHECK(pc(Osaka, 256, &empty, 6900, &out) == 0 && out.n == 0);
-  CHECK(pc(Osaka, 2, &empty, 100000, &out) == -2); // SHA-256 lives in wasm
+  CHECK(pc(Osaka, 2, &empty, 59, &out) == -1);
+  CHECK(pc(Osaka, 2, &empty, 60, &out) == 0 && out.n == 32 &&
+        eqhex(out.p, 32, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
   CHECK(pc(Osaka, 4, &empty, 100000, &out) == -2);
   buf_free(&out);
 }
@@ -571,10 +573,10 @@ static void *embed_tests(void *arg) {
                   H("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf")));
     CHECK(counts[1] == 1);
     g->pre_counts = NULL;
-    v[0].i32 = 2, v[1].i32 = IO_TX, v[2].i32 = 0, v[3].i64 = 5000,
+    v[0].i32 = 4, v[1].i32 = IO_TX, v[2].i32 = 0, v[3].i64 = 5000,
     v[4].i32 = IO_TX + 256, v[5].i32 = 32;
     CHECK(!call(g, "pre_passthrough", v, 6) &&
-          strstr(g->last_error, "unsupported id 2"));
+          strstr(g->last_error, "unsupported id 4"));
     // Output larger than out_cap traps loudly.
     Buf mx = {0};
     put32be(&mx, u256_u64(1));
@@ -1078,6 +1080,28 @@ static void *core_tests(void *arg) {
     gw_close(gad);
   }
   gw_close(t);
+  // EIP-4844 fake_exponential(1, 750000000, 5007716). The largest
+  // product needs 263 bits even though the accumulated sum fits 239.
+  gw_w32(g, ENV_FORK, Osaka);
+  CHECK(gw_init(g));
+  gw_wu256(g, ENV_EXCESS_BLOB_GAS, u256_u64(750000000));
+  CHECK(gw_env_blobfee(g) && u256_eq(gw_ru256(g, ENV_BLOBBASEFEE),
+        H("0x10ce123328f7676b91a02b6dfb8849e3a870c910b7e34c1450f160a")));
+
+  // A failed CALL normally undoes the touch. Only 0x03 keeps it.
+  for (int id = 2; id <= 3; ++id) {
+    CHECK(gw_world_reset(g));
+    gw_zero(g, TX_BASE, RES_BASE - TX_BASE);
+    gw_wu256(g, TX_TO, u256_u64(id));
+    gw_wu256(g, TX_SENDER, EXEC_CALLER);
+    gw_wu256(g, TX_GAS_LIMIT, u256_u64(21001));
+    uint32_t acct = 0;
+    int64_t gas = 0;
+    CHECK(gw_acct_load(g, TX_TO, TX_VALUE, 0, 0, 0, &acct) && acct);
+    CHECK(gw_bench_prepare(g, &gas) && gas == 1);
+    CHECK(gw_bench_call(g, gas) && gw_r32(g, RES_STATUS) == 0);
+    CHECK((gw_r32(g, acct + A_TOUCHED) & 255) == (unsigned)(id == 3));
+  }
   // keccak256 export against the host Keccak at block boundaries.
   uint8_t data[1024], want[32], got[32];
   for (int i = 0; i < 1024; i++)

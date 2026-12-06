@@ -51,7 +51,7 @@ void account_rlp(Buf *out, u256 nonce, u256 balance,
 // keccak(rlp([from20, nonce])) & mask160: contract creation address.
 u256 create_address(u256 from, u256 nonce);
 
-// ---- pre.c: heavy precompiles (ids 1, 5..17, 256) ----
+// ---- pre.c: heavy precompiles (ids 1, 2, 5..17, 256) ----
 // Returns the gas left, -1 on failure (all gas consumed), or -2 when `id` is
 // not a host precompile. The output replaces out->n bytes from 0.
 int64_t host_precompile(int fork, int id, const uint8_t *in, size_t n,

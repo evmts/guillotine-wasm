@@ -165,7 +165,7 @@ enum TxError {
 //
 // ---- Imports (module "host") ----
 //   precompile(id: i32, in_ptr: i32, in_len: i32, gas: i64, out_ptr: i32, out_cap: i32) -> i64
-//       ids 1, 5..17 and 256. Returns the gas left, or -1 on failure (all gas consumed). Writes the
+//       ids 1, 2, 5..17 and 256. Returns the gas left, or -1 on failure (all gas consumed). Writes the
 //       output at out_ptr and its length to RES_PRE_LEN. Reads ENV_FORK for fork-dependent pricing.
 //   Trace build (build/guillotine_trace.wasm) only:
 //   trace_step(pc: i32, op: i32, gas: i64, cost: i32, depth: i32, stack: i32, n: i32,

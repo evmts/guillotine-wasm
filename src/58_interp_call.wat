@@ -27,25 +27,20 @@
       (i32.ge_u (local.get $f) (i32.const 13))))
   (select (i32.wrap_i64 (local.get $x)) (i32.const 0) (i64.le_u (local.get $x) (local.get $max))))
 
-;; Run precompile $id. SHA-256, RIPEMD-160 and identity are native; the rest
+;; Run precompile $id. RIPEMD-160 and identity are native; the rest
 ;; are host imports. Sets $rs and the return buffer, returns the gas left.
 (func $precompile (param $id i32) (param $in i32) (param $n i32) (param $gas i64) (result i64)
   (local $fee i64) (local $w i64) (local $r i64)
   (local.set $w (call $words (i64.extend_i32_u (local.get $n))))
-  (if (i32.and (i32.ge_u (local.get $id) (i32.const 2)) (i32.le_u (local.get $id) (i32.const 4)))
+  (if (i32.and (i32.ge_u (local.get $id) (i32.const 3)) (i32.le_u (local.get $id) (i32.const 4)))
     (then
       (local.set $fee
-        (select (i64.add (i64.const 60) (i64.mul (i64.const 12) (local.get $w)))
-          (select (i64.add (i64.const 600) (i64.mul (i64.const 120) (local.get $w)))
-            (i64.add (i64.const 15) (i64.mul (i64.const 3) (local.get $w)))
-            (i32.eq (local.get $id) (i32.const 3)))
-          (i32.eq (local.get $id) (i32.const 2))))
+        (select (i64.add (i64.const 600) (i64.mul (i64.const 120) (local.get $w)))
+          (i64.add (i64.const 15) (i64.mul (i64.const 3) (local.get $w)))
+          (i32.eq (local.get $id) (i32.const 3))))
       (if (i32.or (i64.gt_u (local.get $fee) (local.get $gas))
             (i32.gt_u (local.get $n) (i32.sub (global.get $RET_END) (global.get $RET_BASE))))
         (then (call $die) (return (i64.const 0))))
-      (if (i32.eq (local.get $id) (i32.const 2)) (then
-        (call $sha256 (local.get $in) (local.get $n) (global.get $RET_BASE))
-        (global.set $ret_len (i32.const 32))))
       (if (i32.eq (local.get $id) (i32.const 3)) (then
         (call $ripemd160 (local.get $in) (local.get $n) (i32.add (global.get $RET_BASE) (i32.const 12)))
         (memory.fill (global.get $RET_BASE) (i32.const 0) (i32.const 12))

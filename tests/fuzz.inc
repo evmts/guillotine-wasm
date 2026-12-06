@@ -393,10 +393,17 @@ static void fz_snippet(Gen *g, int nest) {
     fz_op(g, 0x7f + n, 1);
     fz_op(g, 0x01, -1);
     fz_op(g, 0x51, 0);
-  } else if (w < 660) { // DUP1, SWAP2, ADD
+  } else if (w < 655) { // DUP1, SWAP2, ADD/MUL
     while (fz_avail(g) < 2)
       fz_push(g, fz_value(g));
-    buf_put(&g->code, "\x80\x91\x01", 3);
+    buf_put(&g->code, "\x80\x91", 2);
+    buf_byte(&g->code, fz_chance(r, 50) ? 1 : 2);
+  } else if (w < 660) { // PUSH, SWAP1, DIV
+    if (!fz_avail(g))
+      fz_push(g, fz_value(g));
+    fz_push_u(g, fz_chance(r, 50) ? fz_below(r, 4) : fz_below(r, UINT32_MAX));
+    fz_op(g, 0x90, 0);
+    fz_op(g, 0x04, -1);
   } else if (w < 685) { // CALLDATALOAD
     static const uint64_t offs[] = {0, 1, 4, 31, 32, 60, 64, 90, 100, 1000};
     if (fz_chance(r, 90))

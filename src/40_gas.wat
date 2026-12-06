@@ -1,5 +1,5 @@
 ;; ---- Gas formulas ----
-;; verify/prove_gas.py proves the memory formulas exact and overflow-free for
+;; verify/safety.py proves the memory formulas exact and overflow-free for
 ;; every reachable argument.
 
 ;; Words needed for $n bytes: ceil(n / 32). n < 2^34.

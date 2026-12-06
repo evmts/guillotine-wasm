@@ -173,6 +173,35 @@
 ;; seven bytes past the input, which every caller's buffer allows.
 (func $keccak_absorb (param $p i32) (param $n i32)
   (local $i i32) (local $q i32) (local $rem i32) (local $lane i64)
+  ;; Empty digest in little-endian lanes.
+  (if (i32.eqz (local.get $n)) (then
+    (i64.store (i32.const 0x23000) (i64.const 0x3c23f7860146d2c5))
+    (i64.store (i32.const 0x23008) (i64.const 0xc003c7dcb27d7e92))
+    (i64.store (i32.const 0x23010) (i64.const 0x3b2782ca53b600e5))
+    (i64.store (i32.const 0x23018) (i64.const 0x70a4855d04d8fa7b))
+    (return)))
+  ;; One or two words fill whole lanes. Only the suffix needs clearing.
+  (if (i32.or (i32.eq (local.get $n) (i32.const 32)) (i32.eq (local.get $n) (i32.const 64))) (then
+    (v128.store (i32.const 0x23000) (v128.load (local.get $p)))
+    (v128.store (i32.const 0x23010) (v128.load offset=16 (local.get $p)))
+    (if (i32.eq (local.get $n) (i32.const 64))
+      (then
+        (v128.store (i32.const 0x23020) (v128.load offset=32 (local.get $p)))
+        (v128.store (i32.const 0x23030) (v128.load offset=48 (local.get $p))))
+      (else
+        (v128.store (i32.const 0x23020) (v128.const i64x2 1 0))
+        (v128.store (i32.const 0x23030) (v128.const i64x2 0 0))))
+    (i64.store (i32.const 0x23040) (i64.extend_i32_u (i32.eq (local.get $n) (i32.const 64))))
+    (i64.store (i32.const 0x23048) (i64.const 0))
+    (v128.store (i32.const 0x23050) (v128.const i64x2 0 0))
+    (v128.store (i32.const 0x23060) (v128.const i64x2 0 0))
+    (v128.store (i32.const 0x23070) (v128.const i64x2 0 0))
+    (v128.store (i32.const 0x23080) (v128.const i64x2 0x8000000000000000 0))
+    (v128.store (i32.const 0x23090) (v128.const i64x2 0 0))
+    (v128.store (i32.const 0x230a0) (v128.const i64x2 0 0))
+    (v128.store (i32.const 0x230b0) (v128.const i64x2 0 0))
+    (i64.store (i32.const 0x230c0) (i64.const 0))
+    (return_call $keccak_f (i32.const 0x23000))))
   (loop $zero
     (i64.store (i32.add (i32.const 0x23000) (local.get $i)) (i64.const 0))
     (local.set $i (i32.add (local.get $i) (i32.const 8)))

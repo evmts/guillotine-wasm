@@ -2,7 +2,7 @@
 ;; OPBASE, 8 bytes per opcode: {in:u8, out:u8, since:u8, 0, cost:u16, 0:u16}.
 ;; `in`/`out` are the words popped and pushed, `since` the first fork that has
 ;; the opcode (0xff: never), `cost` the static gas. Dynamic gas is charged by
-;; the handlers. verify/prove_optab.py checks this table against the spec.
+;; the handlers. verify/safety.py checks the bounds and per-fork translation.
 (data (i32.const 0x21000)
   "\00\00\00\00\00\00\00\00" ;; 00 STOP: in 0, out 0, since 0, cost 0
   "\02\01\00\00\03\00\00\00" ;; 01 ADD: in 2, out 1, since 0, cost 3

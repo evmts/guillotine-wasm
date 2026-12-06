@@ -1,6 +1,6 @@
-// Host precompiles: ecrecover (1), modexp (5), BN254 (6..8), BLAKE2F (9),
+// Host precompiles: ecrecover (1), SHA-256 (2), modexp (5), BN254 (6..8), BLAKE2F (9),
 // KZG point evaluation (10), BLS12-381 (11..17), P256VERIFY (256).
-// SHA-256 (2), RIPEMD-160 (3) and identity (4) are hand-written in wasm.
+// RIPEMD-160 (3) and identity (4) are hand-written in wasm.
 // Ported from guillotine-c pre.c; the gas schedule is unchanged.
 #include "abi.h"
 #include "host.h"
@@ -509,6 +509,13 @@ int64_t host_precompile(int h, int id, const uint8_t *p, size_t n, int64_t gas,
                         u256_from_be(buf + 96, 32), &addr))
       OUT(NULL, 0);
     u256_to_be(addr, o);
+    OUT(o, 32);
+  }
+  case 2: {
+    PAY(60 + 12 * ((n + 31) / 32));
+    SHA256_CTX ctx;
+    if (!SHA256_Init(&ctx) || !SHA256_Update(&ctx, p, n) || !SHA256_Final(o, &ctx))
+      return BAD;
     OUT(o, 32);
   }
   case 5:

@@ -249,6 +249,21 @@
 ;; transient value and warmth in one probe. Creates a zero record on first use.
 (func $slot (param $a i32) (param $k0 i64) (param $k1 i64) (param $k2 i64) (param $k3 i64) (result i32)
   (local $i i32) (local $e i32) (local $mask i32) (local $cell i32)
+  (local $memo i32)
+  ;; Slot addresses and key/owner pairs are immutable until world_reset.
+  ;; Reverts restore the record in place. Always check all five fields.
+  (local.set $memo (i32.add (i32.const 0x34000)
+    (i32.shl (i32.and (i32.wrap_i64 (local.get $k0)) (i32.const 63)) (i32.const 2))))
+  (local.set $e (i32.load (local.get $memo)))
+  (if (local.get $e) (then
+    (if (i32.and
+          (i32.and
+            (i32.and (i64.eq (i64.load (local.get $e)) (local.get $k0))
+              (i64.eq (i64.load offset=8 (local.get $e)) (local.get $k1)))
+            (i32.and (i64.eq (i64.load offset=16 (local.get $e)) (local.get $k2))
+              (i64.eq (i64.load offset=24 (local.get $e)) (local.get $k3))))
+          (i32.eq (i32.load offset=128 (local.get $e)) (local.get $a)))
+      (then (return (local.get $e))))))
   (local.set $mask (i32.sub (global.get $sidx_cap) (i32.const 1)))
   (local.set $i (i32.and
     (call $slot_hash (local.get $a) (local.get $k0) (local.get $k1) (local.get $k2) (local.get $k3))
@@ -264,7 +279,7 @@
             (i32.and (i64.eq (i64.load offset=16 (local.get $e)) (local.get $k2))
               (i64.eq (i64.load offset=24 (local.get $e)) (local.get $k3))))
           (i32.eq (i32.load offset=128 (local.get $e)) (local.get $a)))
-      (then (return (local.get $e))))
+      (then (i32.store (local.get $memo) (local.get $e)) (return (local.get $e))))
     (local.set $i (i32.and (i32.add (local.get $i) (i32.const 1)) (local.get $mask)))
     (br $probe)))
   (local.set $e (global.get $slot_top))
@@ -292,6 +307,7 @@
   (i32.store offset=136 (local.get $e) (i32.load offset=84 (local.get $a)))
   (i32.store offset=84 (local.get $a) (local.get $e))
   (i32.store (local.get $cell) (local.get $e))
+  (i32.store (local.get $memo) (local.get $e))
   (if (i32.gt_u
         (i32.shl (i32.div_u (i32.sub (global.get $slot_top) (global.get $SLOT_BASE)) (i32.const 144)) (i32.const 1))
         (global.get $sidx_cap))
@@ -406,6 +422,7 @@
   (global.set $acct_top (global.get $ACCT_BASE))
   (global.set $aidx_cap (i32.const 1024))
   (memory.fill (global.get $AIDX_BASE) (i32.const 0) (i32.const 4096))
+  (memory.fill (i32.const 0x34000) (i32.const 0) (i32.const 256))
   (global.set $slot_top (global.get $SLOT_BASE))
   (global.set $sidx_cap (i32.const 4096))
   (memory.fill (global.get $SIDX_BASE) (i32.const 0) (i32.const 16384))

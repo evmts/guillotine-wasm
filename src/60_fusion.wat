@@ -21,6 +21,7 @@
 ;;   290 PUSH_SHR  292 PUSH_SAR
 ;;   296 DUP_ADD  297 DUP_SUB  298 DUP_MUL  299 DUP_AND  300 DUP_OR  301 DUP_XOR
 ;;   302 DUP_LT  303 DUP_GT  304 DUP_EQ  305 SWAP1_SUB
+;;   306 DUP1_SWAP2_MUL  307 PUSH_SWAP1_DIV
 ;; SWAP1 before a commutative operation is dropped, and SWAP1 before LT, GT,
 ;; SLT or SGT becomes the mirrored comparison; those reuse the opcode's handler.
 ;;
@@ -124,7 +125,7 @@
           (i32.const 20))))
     (global.set $b_blk (i32.const 0)))))
 
-;; Account for opcode $op in the open block. verify/prove_stack.py proves that
+;; Account for opcode $op in the open block. verify/safety.py proves that
 ;; a depth passing the BEGIN check passes every opcode's own check.
 (func $blk_use (param $op i32)
   (local $q i32) (local $t i32)
@@ -303,6 +304,18 @@
               (then (call $emit (i32.const 269) (i32.const 0) (local.get $pc)) (br $done)))
             (br $loop)))
           (if (local.get $small) (then
+            ;; Nonzero 32-bit constant divisor. The following item holds
+            ;; floor((2^64-1)/d), including the special case d=1.
+            (if (i32.and (i32.eq (local.get $nb) (i32.const 0x90))
+                  (i32.and (i64.ne (local.get $i0) (i64.const 0))
+                    (i32.eq (i32.load8_u (i32.add (local.get $c) (local.get $pc))) (i32.const 4))))
+              (then
+                (call $blk_use (local.get $nb))
+                (call $blk_use (i32.const 4))
+                (call $emit (i32.const 307) (i32.const 0) (i32.wrap_i64 (local.get $i0)))
+                (call $emit_raw (i64.div_u (i64.const -1) (local.get $i0)))
+                (local.set $pc (i32.add (local.get $pc) (i32.const 1)))
+                (br $loop)))
             (local.set $h (call $imm_handler (local.get $nb)))
             (if (i32.eq (local.get $nb) (i32.const 0x51)) (then (local.set $h (i32.const 271))))
             (if (i32.eq (local.get $nb) (i32.const 0x52)) (then (local.set $h (i32.const 272))))
@@ -440,14 +453,16 @@
             (call $emit (i32.const 274) (local.get $n1) (i32.const 0))
             (local.set $pc (i32.add (local.get $pc) (i32.const 3)))
             (br $loop)))
-          ;; DUP1, SWAP2, ADD
+          ;; DUP1, SWAP2, ADD or MUL
           (if (i32.and (i32.eq (local.get $op) (i32.const 0x80))
-                (i32.and (i32.eq (local.get $nb) (i32.const 0x91)) (i32.eq (local.get $third) (i32.const 0x01))))
+                (i32.and (i32.eq (local.get $nb) (i32.const 0x91))
+                  (i32.lt_u (i32.sub (local.get $third) (i32.const 1)) (i32.const 2))))
             (then
               (call $blk_use (local.get $op))
               (call $blk_use (local.get $nb))
               (call $blk_use (local.get $third))
-              (call $emit (i32.const 279) (i32.const 0) (i32.const 0))
+              (call $emit (select (i32.const 279) (i32.const 306) (i32.eq (local.get $third) (i32.const 1)))
+                (i32.const 0) (i32.const 0))
               (local.set $pc (i32.add (local.get $pc) (i32.const 3)))
               (br $loop)))
           ;; DUPn, OP

@@ -2,7 +2,7 @@
 
 > **Note:** `guillotine-wasm` passes all official Ethereum state tests (66,652 / 66,652 EEST `tests@v21.0.3`, Frontier through Osaka). It is hand-written in raw WebAssembly text (`.wat`) with Z3 formal verification. Its primary purpose is as an experimental cross-language testbed to benchmark, cross-pollinate optimizations, and help improve the official Zig implementation ([`evmts/guillotine`](https://github.com/evmts/guillotine)). It is MIT-licensed, and anyone is welcome to fork it.
 
-The Guillotine EVM interpreter, written by hand in WebAssembly text format. No C, Rust, Zig or Go is compiled to Wasm: every opcode, the 256-bit arithmetic, Keccak-f[1600], SHA-256, RIPEMD-160, memory, gas metering, the journaled state tables and both interpreter tiers are `.wat` source in `src/`, assembled with `wasm-tools parse`.
+The Guillotine EVM interpreter, written by hand in WebAssembly text format. No C, Rust, Zig or Go is compiled to Wasm: every opcode, the 256-bit arithmetic, Keccak-f[1600], RIPEMD-160, memory, gas metering, the journaled state tables and both interpreter tiers are `.wat` source in `src/`, assembled with `wasm-tools parse`. The SHA-256 precompile uses OpenSSL through the native crypto import.
 
 ## Status
 
@@ -12,15 +12,15 @@ The Guillotine EVM interpreter, written by hand in WebAssembly text format. No C
 | EEST, Tier 0 only | 66,652 / 66,652 |
 | EEST, Tier 1 forced | 66,652 / 66,652 |
 | 45-workload parity vs Zig `guillotine-compare` (warm and cold) | 90 / 90 exact (gas, success, output) |
-| Speed vs Zig `guillotine` (geometric mean, above 1.00x is faster) | 0.71x warm, 0.67x cold ([BENCHMARKS.md](BENCHMARKS.md)) |
-| Z3 proofs | in progress; `VERIFICATION.md` lands with the proof suite |
+| Speed vs Zig `guillotine` (geometric mean, above 1.00x is faster) | 0.756x warm, 0.728x cold ([BENCHMARKS.md](BENCHMARKS.md)) |
+| Z3 proofs | [182 UNSAT checks and their assumptions](VERIFICATION.md) |
 
 ## How it runs
 
 - **Tier 0** decodes one opcode at a time and checks stack and static gas against a per-fork table. Jump targets are validated by a local 32-byte backward proof instead of a scan from offset zero, so code that runs once is never analyzed.
-- **Tier 1** compiles a region on its third visit into a flat schedule of 8-byte items. Each basic block starts with one item that checks the stack and charges the block's static gas; opcode sequences fuse into superinstructions (`PUSH+OP`, `DUPn+OP`, `DUP_DUP_LT_PUSH_JUMPI`, `MLOAD_PUSH_SAR`, ...).
+- **Tier 1** compiles a region on its third visit into a flat schedule of 8-byte items. Each basic block starts with one item that checks the stack and charges the block's static gas; opcode sequences fuse into superinstructions (`PUSH+OP`, `DUPn+OP`, `DUP_DUP_LT_PUSH_JUMPI`, `MLOAD_PUSH_SAR`, `DUP1_SWAP2_MUL`, `PUSH_SWAP1_DIV`).
 - **One loop function** (`59_run.wat`) dispatches schedule items through a `br_table` with the hot handlers inline and the top stack word in four `i64` locals. Colder handlers are functions in a table.
-- **State** lives in flat linear-memory tables: one slot table for all accounts (current, original, transient value and warmth in one probe), a journal of (address, old bytes) entries, and bump arenas for code and schedules. The regions are fixed and bounds-checked.
+- **State** lives in flat linear-memory tables: a 64-entry memo pointing into one slot table for all accounts (current, original, transient value and warmth in one probe), a journal of (address, old bytes) entries, and bump arenas for code and schedules. The regions are fixed and bounds-checked.
 - **Division is self-certifying**: a fast Knuth core computes quotient and remainder, then the verified multiplier recomputes `q * d + r` and the code traps unless it matches. Z3 proves that any returned result is exact.
 - **Tracing**: `guillotine-wasm-bench --trace` writes EIP-3155 NDJSON and `--trace-profile` writes dispatch, tier and fusion counters. Both use a second, instrumented build of the core, so the timed build carries no tracing code.
 
@@ -38,11 +38,11 @@ src/*.wat            the EVM core; build.sh concatenates the files into one modu
   55..58_interp_*    out-of-line opcode handlers, calls, creates
   59_run.wat         the interpreter loop (Tier 0 decode + Tier 1 schedule dispatch)
   60_fusion.wat      Tier 1 analyzer: basic blocks, superinstruction fusion
-  65_hash.wat        SHA-256, RIPEMD-160
+  65_hash.wat        unused scalar SHA-256 source, RIPEMD-160
   70_tx.wat          transaction validation and execution, exports
 host/                thin C host on the Wasmtime C API: CLI, JSON loading, timing,
                      the crypto precompile imports, state-root check
-verify/              Z3 proofs over the assembled binary
+verify/              Z3 proofs over the validated build’s WAT instructions
 scripts/             cf_run.sh (Cloudflare container runner), build.sh, test.sh
 ```
 
@@ -56,7 +56,7 @@ Everything runs in a Cloudflare container; nothing is built on the development m
 NEED_EEST=1 NEED_BENCH=1 ./scripts/cf_run.sh ./scripts/test.sh
 ```
 
-`test.sh` assembles the core, builds the host, runs the unit tests (every opcode vector as bytecode in all three tier modes), runs EEST in the three tier modes, checks the trace output, and checks 90/90 parity against the Zig reference.
+`test.sh` assembles the core, runs the mandatory Z3 gate, builds the host, runs the unit tests (every opcode vector as bytecode in all three tier modes), compares tiers on 20,000 generated programs, runs EEST in the three tier modes, checks the trace output, and checks 90/90 parity against the Zig reference.
 
 ```bash
 # one workload, the JSON contract shared by the Guillotine ports

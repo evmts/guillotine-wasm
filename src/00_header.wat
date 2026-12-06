@@ -25,7 +25,7 @@
 (memory (export "memory") 65536 65536)
 (table $T 512 512 funcref)
 
-;; ---- Linear memory regions. verify/regions.py proves they are disjoint. ----
+;; ---- Linear memory regions. verify/safety.py proves they are disjoint. ----
 (global $ENV i32 (i32.const 0x00010000))
 (global $TX i32 (i32.const 0x00010200))
 (global $RES i32 (i32.const 0x00010400))
@@ -67,6 +67,7 @@
 ;; 0x21a00 RIPEMD tables
 ;; 0x22000 DIV scratch (see u256.wat)
 ;; 0x23000 hashing scratch (keccak state, small buffers)
+;; 0x34000 slot memo 64 x 4: record pointers, cleared by world_reset
 ;; 0x30000 CCACHE   4096 x 4: code cache buckets
 (global $OPTAB i32 (i32.const 0x20000))
 (global $TMP i32 (i32.const 0x20800))

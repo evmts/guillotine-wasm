@@ -57,6 +57,8 @@
     (block $dup_mul
     (block $dup_sub
     (block $dup_add
+    (block $push_swap1_div
+    (block $dup1_swap2_mul
     (block $dup1_swap2_add
     (block $dup_iszero_jumpi
     (block $dup_dup_eq_jumpi
@@ -172,7 +174,7 @@
         $imm_add $imm_sub $imm_mul $imm_and $imm_or $imm_xor $imm_lt $imm_gt  ;; 0x118
         $imm_eq $imm_shl $imm_shr $cold $imm_sar $cold $cold $cold  ;; 0x120
         $dup_add $dup_sub $dup_mul $dup_and $dup_or $dup_xor $dup_lt $dup_gt  ;; 0x128
-        $dup_eq $rsub $cold $cold $cold $cold $cold $cold  ;; 0x130
+        $dup_eq $rsub $dup1_swap2_mul $push_swap1_div $cold $cold $cold $cold  ;; 0x130
         $cold $cold $cold $cold $cold $cold $cold $cold  ;; 0x138
         $cold $cold $cold $cold $cold $cold $cold $cold  ;; 0x140
         $cold $cold $cold $cold $cold $cold $cold $cold  ;; 0x148
@@ -963,6 +965,44 @@
     (i64.store (local.get $p) (local.get $v0)) (i64.store offset=8 (local.get $p) (local.get $v1))
     (i64.store offset=16 (local.get $p) (local.get $v2)) (i64.store offset=24 (local.get $p) (local.get $v3))
     (local.set $ip (i32.add (local.get $ip) (i32.const 8))) (br $dispatch)
+    ) ;; ---- $dup1_swap2_mul: [x,y] becomes [y,x*y] ----
+    (local.set $p (i32.sub (local.get $sp) (i32.const 32)))
+    (local.set $v0 (i64.load (local.get $p)))
+    (local.set $v1 (i64.load offset=8 (local.get $p)))
+    (local.set $v2 (i64.load offset=16 (local.get $p)))
+    (local.set $v3 (i64.load offset=24 (local.get $p)))
+    (i64.store (local.get $p) (local.get $t0))
+    (i64.store offset=8 (local.get $p) (local.get $t1))
+    (i64.store offset=16 (local.get $p) (local.get $t2))
+    (i64.store offset=24 (local.get $p) (local.get $t3))
+    (if (i64.eqz (i64.or (i64.or (local.get $t1) (local.get $t2)) (local.get $t3)))
+      (then
+        ;; Single-limb multiplier, retaining carries into the upper limbs.
+        (i64.mul_wide_u (local.get $v0) (local.get $t0)) (local.set $ch) (local.set $v0)
+        (i64.mul_wide_u (local.get $v1) (local.get $t0)) (local.get $ch) (i64.const 0) (i64.add128)
+        (local.set $ch) (local.set $t1)
+        (i64.mul_wide_u (local.get $v2) (local.get $t0)) (local.get $ch) (i64.const 0) (i64.add128)
+        (local.set $ch) (local.set $t2)
+        (local.set $t3 (i64.add (i64.mul (local.get $v3) (local.get $t0)) (local.get $ch)))
+        (local.set $t0 (local.get $v0)))
+      (else
+        (call $mul256 (local.get $v0) (local.get $v1) (local.get $v2) (local.get $v3)
+          (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3))
+        (local.set $t3) (local.set $t2) (local.set $t1) (local.set $t0)))
+    (local.set $ip (i32.add (local.get $ip) (i32.const 8))) (br $dispatch)
+    ) ;; ---- $push_swap1_div: top / d, b=d, next item=reciprocal ----
+    (local.set $y (i64.load32_u offset=4 (local.get $ip)))
+    (if (i64.eqz (i64.or (i64.or (local.get $t1) (local.get $t2)) (local.get $t3)))
+      (then
+        (i64.mul_wide_u (local.get $t0) (i64.load offset=8 (local.get $ip)))
+        (local.set $ph) (local.set $pl)
+        (local.set $x (i64.sub (local.get $t0) (i64.mul (local.get $ph) (local.get $y))))
+        (local.set $t0 (i64.add (local.get $ph) (i64.extend_i32_u (i64.ge_u (local.get $x) (local.get $y))))))
+      (else
+        (call $udivrem (local.get $t0) (local.get $t1) (local.get $t2) (local.get $t3)
+          (local.get $y) (i64.const 0) (i64.const 0) (i64.const 0) (i32.const 0))
+        (local.set $t3) (local.set $t2) (local.set $t1) (local.set $t0)))
+    (local.set $ip (i32.add (local.get $ip) (i32.const 16))) (br $dispatch)
     ) ;; ---- $dup_add: DUPn, ADD: top += word n; a = n ----
     (i64.store (local.get $sp) (local.get $t0)) (i64.store offset=8 (local.get $sp) (local.get $t1))
     (i64.store offset=16 (local.get $sp) (local.get $t2)) (i64.store offset=24 (local.get $sp) (local.get $t3))

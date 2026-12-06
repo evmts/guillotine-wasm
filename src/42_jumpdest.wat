@@ -2,7 +2,7 @@
 ;; A code offset starts an instruction exactly when the scan from offset zero
 ;; lands on it. That scan is linear in the code size. Instead, step back to a
 ;; nearby offset that provably starts an instruction and decode forward from
-;; there. verify/prove_jumpdest.py proves the two answers always agree.
+;; there. verify/jump.py proves the two answers always agree.
 
 ;; Distance back from $at to the nearest byte that could be a PUSH whose data
 ;; covers $at: a byte at $at - d with value in [0x5f + d, 0x7f], 1 <= d <= 32.

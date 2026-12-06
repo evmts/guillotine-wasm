@@ -208,4 +208,6 @@ static const char *const fusion_name[H_COUNT] = {
     [303] = "DUP_GT",
     [304] = "DUP_EQ",
     [305] = "SWAP1_SUB",
+    [306] = "DUP1_SWAP2_MUL",
+    [307] = "PUSH_SWAP1_DIV",
 };
