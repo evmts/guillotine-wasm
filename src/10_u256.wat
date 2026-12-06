@@ -264,8 +264,20 @@
   (local $n i32) (local $j i32) (local $i i32) (local $up i32)
   (local $s i64) (local $rs i64) (local $qhat i64) (local $rl i64) (local $rh i64)
   (local $top i64) (local $vt i64) (local $vs i64) (local $borrow i64)
-  (local $pl i64) (local $ph i64) (local $x i64) (local $carry i64) (local $d0 i64)
-  (memory.fill (i32.const 0x22060) (i32.const 0) (i32.const 96))
+  (local $pl i64) (local $ph i64) (local $x i64) (local $carry i64) (local $d0 i64) (local $inv i64)
+  ;; Clear Q (8 limbs) and R (4 limbs).
+  (i64.store (i32.const 0x22060) (i64.const 0))
+  (i64.store (i32.const 0x22068) (i64.const 0))
+  (i64.store (i32.const 0x22070) (i64.const 0))
+  (i64.store (i32.const 0x22078) (i64.const 0))
+  (i64.store (i32.const 0x22080) (i64.const 0))
+  (i64.store (i32.const 0x22088) (i64.const 0))
+  (i64.store (i32.const 0x22090) (i64.const 0))
+  (i64.store (i32.const 0x22098) (i64.const 0))
+  (i64.store (i32.const 0x220a0) (i64.const 0))
+  (i64.store (i32.const 0x220a8) (i64.const 0))
+  (i64.store (i32.const 0x220b0) (i64.const 0))
+  (i64.store (i32.const 0x220b8) (i64.const 0))
   (block $trimmed (loop $trim
     (br_if $trimmed (i32.eqz (local.get $m)))
     (br_if $trimmed (i64.ne (i64.const 0)
@@ -324,6 +336,11 @@
   (local.set $vt (i64.load (i32.add (i32.const 0x22108) (i32.shl (local.get $n) (i32.const 3)))))
   (local.set $vs (i64.load (i32.add (i32.const 0x22100) (i32.shl (local.get $n) (i32.const 3)))))
   (local.set $j (i32.sub (local.get $m) (local.get $n)))
+  ;; With three or more quotient digits, one reciprocal of the top divisor
+  ;; limb replaces a 128-by-64 division per digit.
+  (if (i32.ge_u (local.get $j) (i32.const 2)) (then
+    (call $div128 (i64.xor (local.get $vt) (i64.const -1)) (i64.const -1) (local.get $vt))
+    (drop) (local.set $inv)))
   (loop $main
     (local.set $up (i32.add (i32.const 0x220c0)
       (i32.shl (i32.add (local.get $j) (local.get $n)) (i32.const 3))))
@@ -335,8 +352,24 @@
           (local.get $vt) (i64.const 0))
         (local.set $rh) (local.set $rl))
       (else
-        (call $div128 (local.get $top) (i64.load (i32.sub (local.get $up) (i32.const 8))) (local.get $vt))
-        (local.set $rl) (local.set $qhat)
+        (if (i64.eqz (local.get $inv))
+          (then
+            (call $div128 (local.get $top) (i64.load (i32.sub (local.get $up) (i32.const 8))) (local.get $vt))
+            (local.set $rl) (local.set $qhat))
+          (else
+            ;; Reciprocal digit (Moller-Granlund): est = inv * top + (top : lo);
+            ;; the digit is its high half plus one, corrected at most twice.
+            (local.set $x (i64.load (i32.sub (local.get $up) (i32.const 8))))
+            (i64.mul_wide_u (local.get $inv) (local.get $top)) (local.get $x) (local.get $top) (i64.add128)
+            (local.set $ph) (local.set $pl)
+            (local.set $qhat (i64.add (local.get $ph) (i64.const 1)))
+            (local.set $rl (i64.sub (local.get $x) (i64.mul (local.get $qhat) (local.get $vt))))
+            (if (i64.gt_u (local.get $rl) (local.get $pl)) (then
+              (local.set $qhat (i64.sub (local.get $qhat) (i64.const 1)))
+              (local.set $rl (i64.add (local.get $rl) (local.get $vt)))))
+            (if (i64.ge_u (local.get $rl) (local.get $vt)) (then
+              (local.set $qhat (i64.add (local.get $qhat) (i64.const 1)))
+              (local.set $rl (i64.sub (local.get $rl) (local.get $vt)))))))
         (local.set $rh (i64.const 0))))
     (local.set $x (i64.load (i32.sub (local.get $up) (i32.const 16))))
     (block $refined (loop $refine

@@ -12,7 +12,17 @@ The Guillotine EVM interpreter, written by hand in WebAssembly text format. No C
 | EEST, Tier 0 only | 66,652 / 66,652 |
 | EEST, Tier 1 forced | 66,652 / 66,652 |
 | 45-workload parity vs Zig `guillotine-compare` (warm and cold) | 90 / 90 exact (gas, success, output) |
+| Speed vs Zig `guillotine` (geometric mean, above 1.00x is faster) | 0.71x warm, 0.67x cold ([BENCHMARKS.md](BENCHMARKS.md)) |
 | Z3 proofs | in progress; `VERIFICATION.md` lands with the proof suite |
+
+## How it runs
+
+- **Tier 0** decodes one opcode at a time and checks stack and static gas against a per-fork table. Jump targets are validated by a local 32-byte backward proof instead of a scan from offset zero, so code that runs once is never analyzed.
+- **Tier 1** compiles a region on its third visit into a flat schedule of 8-byte items. Each basic block starts with one item that checks the stack and charges the block's static gas; opcode sequences fuse into superinstructions (`PUSH+OP`, `DUPn+OP`, `DUP_DUP_LT_PUSH_JUMPI`, `MLOAD_PUSH_SAR`, ...).
+- **One loop function** (`59_run.wat`) dispatches schedule items through a `br_table` with the hot handlers inline and the top stack word in four `i64` locals. Colder handlers are functions in a table.
+- **State** lives in flat linear-memory tables: one slot table for all accounts (current, original, transient value and warmth in one probe), a journal of (address, old bytes) entries, and bump arenas for code and schedules. The regions are fixed and bounds-checked.
+- **Division is self-certifying**: a fast Knuth core computes quotient and remainder, then the verified multiplier recomputes `q * d + r` and the code traps unless it matches. Z3 proves that any returned result is exact.
+- **Tracing**: `guillotine-wasm-bench --trace` writes EIP-3155 NDJSON and `--trace-profile` writes dispatch, tier and fusion counters. Both use a second, instrumented build of the core, so the timed build carries no tracing code.
 
 ## Layout
 
@@ -46,4 +56,12 @@ Everything runs in a Cloudflare container; nothing is built on the development m
 NEED_EEST=1 NEED_BENCH=1 ./scripts/cf_run.sh ./scripts/test.sh
 ```
 
-`test.sh` assembles the core, builds the host, runs the unit tests, runs EEST in the three tier modes, and checks 90/90 parity against the Zig reference.
+`test.sh` assembles the core, builds the host, runs the unit tests (every opcode vector as bytecode in all three tier modes), runs EEST in the three tier modes, checks the trace output, and checks 90/90 parity against the Zig reference.
+
+```bash
+# one workload, the JSON contract shared by the Guillotine ports
+./build/guillotine-wasm-bench --workload /tmp/workloads/snailtracer.json --engine guillotine-wasm --mode warm
+# canonical step trace and performance profile
+./build/guillotine-wasm-bench --workload /tmp/workloads/snailtracer.json --trace -
+./build/guillotine-wasm-bench --workload /tmp/workloads/snailtracer.json --mode warm --trace-profile -
+```
