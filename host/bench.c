@@ -45,31 +45,42 @@ typedef struct {
   Buf out;
 } Res;
 
-static bool parse_workload(J *root, Workload *w) {
+// Return a schema diagnostic on failure. The caller owns even partial results.
+static const char *parse_workload(J *root, Workload *w) {
   bool bad = false;
-  J *tx = get(root, "tx"), *b = get(root, "block");
+  J *tx = get(root, "tx"), *b = get(root, "block"), *accts = get(root, "accounts");
   const char *fork = str(get(root, "hardfork"));
-  if (!str(get(root, "name")) || !fork || !tx || !b || !get(root, "accounts"))
-    return false;
-  if (!strcmp(fork, "CANCUN"))
+  if (!str(get(root, "name")))
+    return "expected a string in name";
+  if (!yyjson_is_obj(tx))
+    return "expected an object in tx";
+  if (!yyjson_is_obj(b))
+    return "expected an object in block";
+  if (!yyjson_is_arr(accts))
+    return "expected an array in accounts";
+  if (fork && !strcmp(fork, "CANCUN"))
     w->fork = Cancun;
-  else if (!strcmp(fork, "PRAGUE"))
+  else if (fork && !strcmp(fork, "PRAGUE"))
     w->fork = Prague;
-  else if (!strcmp(fork, "OSAKA"))
+  else if (fork && !strcmp(fork, "OSAKA"))
     w->fork = Osaka;
   else
-    return false;
+    return "expected CANCUN, PRAGUE or OSAKA in hardfork";
   if (!str(get(tx, "to")) || strlen(str(get(tx, "to"))) < 3)
-    return false; // bench_call is a message call; creation is unsupported
+    return "expected a destination address in tx.to";
   w->name = yyjson_val_write(get(root, "name"), 0, NULL);
+  if (!w->name)
+    return "could not encode name";
   w->caller = JNUM(tx, "caller", &bad);
   w->to = JNUM(tx, "to", &bad);
   w->value = JNUM(tx, "value", &bad);
   w->gas_price = JNUM(tx, "gas_price", &bad);
   w->nonce = JNUM(tx, "nonce", &bad);
+  if (bad)
+    return "invalid tx caller, to, value, gas_price or nonce";
   u256 limit = JNUM(tx, "gas_limit", &bad);
-  if (!u256_fits64(limit) || limit.w[0] > INT64_MAX)
-    return false;
+  if (bad || !u256_fits64(limit) || limit.w[0] > INT64_MAX)
+    return "expected tx.gas_limit between 0 and 9223372036854775807";
   w->limit = (int64_t)limit.w[0];
   w->chain = JNUM(b, "chain_id", &bad);
   w->time = JNUM(b, "timestamp", &bad);
@@ -78,19 +89,22 @@ static bool parse_workload(J *root, Workload *w) {
   w->coinbase = JNUM(b, "coinbase", &bad);
   w->basefee = JNUM(b, "basefee", &bad);
   w->prevrandao = JNUM(b, "prevrandao", &bad);
+  if (bad)
+    return "invalid numeric field in block";
   if (!jbytes(str(get(tx, "input")), &w->input))
-    return false;
+    return "expected hex data in tx.input";
   J *list = get(tx, "access_list");
   w->al_count = yyjson_is_arr(list) ? encode_access_list(list, &w->al, &bad) : 0;
-  J *accts = get(root, "accounts");
+  if (bad)
+    return "invalid tx.access_list";
   w->accts = calloc(countof(accts) + 1, sizeof(PreAcct));
   if (!w->accts)
     abort();
   EACH(accts, i, v) {
-    if (!decode_account(&w->accts[w->naccts++], JNUM(v, "address", &bad), v))
-      bad = true;
+    if (!decode_account(&w->accts[w->naccts++], JNUM(v, "address", &bad), v) || bad)
+      return "invalid entry in accounts";
   }
-  return !bad && w->name;
+  return NULL;
 }
 
 static void put_env(GW *g, const Workload *w, int trace_mode) {
@@ -604,14 +618,27 @@ int main(int argc, char **argv) {
   if (!path || (!j.cold && strcmp(j.mode, "warm")) || j.min < 1 ||
       j.max < j.min)
     return 2;
-  yyjson_doc *doc = yyjson_read_file(path, 0, NULL, NULL);
-  if (!doc)
+  yyjson_read_err err;
+  yyjson_doc *doc = yyjson_read_file(path, 0, NULL, &err);
+  if (!doc) {
+    if (err.code == YYJSON_READ_ERROR_FILE_OPEN)
+      fprintf(stderr, "Cannot open workload '%s' (%s)\n", path, err.msg);
+    else if (err.code == YYJSON_READ_ERROR_FILE_READ)
+      fprintf(stderr, "Cannot read workload '%s' (%s)\n", path, err.msg);
+    else
+      fprintf(stderr, "Invalid JSON in workload '%s' at byte %zu (%s)\n",
+              path, err.pos, err.msg);
     return 2;
+  }
   Workload w = {0};
-  if (!parse_workload(yyjson_doc_get_root(doc), &w))
-    return 2;
-  j.w = &w;
-  gw_run_big_stack(job_main, &j);
+  const char *problem = parse_workload(yyjson_doc_get_root(doc), &w);
+  if (problem) {
+    fprintf(stderr, "Invalid workload schema in '%s' (%s)\n", path, problem);
+    j.rc = 2;
+  } else {
+    j.w = &w;
+    gw_run_big_stack(job_main, &j);
+  }
   for (size_t i = 0; i < w.naccts; i++)
     free_account(&w.accts[i]);
   free(w.accts);

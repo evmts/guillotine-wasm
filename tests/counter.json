@@ -1,0 +1,19 @@
+{
+  "name": "counter",
+  "hardfork": "OSAKA",
+  "block": {
+    "gas_limit": 1000000,
+    "chain_id": 1
+  },
+  "accounts": [
+    {
+      "address": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "code": "0x5f546001015f5500"
+    }
+  ],
+  "tx": {
+    "caller": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "to": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "gas_limit": 100000
+  }
+}

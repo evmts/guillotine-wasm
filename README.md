@@ -62,10 +62,16 @@ The core suite includes an MCOPY oracle for 588 edge combinations and 256 seeded
 
 `test.sh` assembles the core, runs the mandatory Z3 gate, builds the host, runs the unit tests (every opcode vector as bytecode in all three tier modes), compares tiers on 20,000 generated programs, runs EEST in the three tier modes, checks the trace output, and checks 90/90 parity against the Zig reference.
 
+To try one workload from a clean checkout, run this block from the repository root with the Cloudflare runner configured. Each job has its own filesystem, so the same job uses the included [counter workload](tests/counter.json), verifies the core, builds the host and runs all three examples.
+
 ```bash
-# one workload, the JSON contract shared by the Guillotine ports
-./build/guillotine-wasm-bench --workload /tmp/workloads/snailtracer.json --engine guillotine-wasm --mode warm
-# canonical step trace and performance profile
-./build/guillotine-wasm-bench --workload /tmp/workloads/snailtracer.json --trace -
-./build/guillotine-wasm-bench --workload /tmp/workloads/snailtracer.json --mode warm --trace-profile -
+./scripts/cf_run.sh '
+  ./scripts/verify_formal.sh &&
+  ./scripts/build_host.sh &&
+  ./build/guillotine-wasm-bench --workload tests/counter.json --engine guillotine-wasm --mode warm &&
+  ./build/guillotine-wasm-bench --workload tests/counter.json --trace - &&
+  ./build/guillotine-wasm-bench --workload tests/counter.json --mode warm --trace-profile -
+'
 ```
+
+After the build output, look for one JSON timing record, a line per opcode ending with a `"summary":true` record, then one JSON profile. The `-` destination sends both trace formats to standard output.

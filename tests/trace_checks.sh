@@ -6,6 +6,7 @@ B="$ROOT/build/guillotine-wasm-bench"
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 rc=0
+bash "$ROOT/tests/check_cli.sh" || rc=1
 for w in deep_call_revert loop_staticcall; do
   "$B" --workload /tmp/workloads/$w.json --trace "$T/$w.ndjson" || rc=1
   "$B" --workload /tmp/workloads/$w.json --mode cold --trace-profile "$T/$w.prof" || rc=1
