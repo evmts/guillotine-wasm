@@ -75,3 +75,15 @@ To try one workload from a clean checkout, run this block from the repository ro
 ```
 
 After the build output, look for one JSON timing record, a line per opcode ending with a `"summary":true` record, then one JSON profile. The `-` destination sends both trace formats to standard output.
+
+## Checking documented behavior
+
+The [host integration tests](host/test.c) need the compiled Wasm module. The [test script](scripts/test.sh) assembles that module before building the host and running the [core suite](tests/core_tests.sh). Building just the host leaves the core tests without a module to load. Use the command below for a run without the external benchmark corpus.
+
+Run the selected checks in a Cloudflare Container from the repository root.
+
+```sh
+./scripts/cf_run.sh './scripts/test.sh'
+```
+
+Update this page in the same change as a [linked test](.smithers/doc-tests.json). The [Smithers check](https://github.com/smithersai/action/blob/201f5da6e2334d60b13ad220f33c391a5403cbab/docs/impact.md) on GitHub checks that dependency. Compilation and test execution stay in Cloudflare.

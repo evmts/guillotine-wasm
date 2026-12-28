@@ -1,0 +1,7 @@
+{
+  "README.md": [
+    "host/test.c",
+    "tests/core_tests.sh",
+    "tests/mcopy.inc"
+  ]
+}
