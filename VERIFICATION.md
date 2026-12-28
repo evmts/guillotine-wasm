@@ -1,6 +1,6 @@
 # Verification of the raw Wasm core
 
-Cloudflare job `c8c98017169aa4a657669cef` on 2026-12-06 returned **182 UNSAT, zero SAT and zero unknown** with Z3 5.5.0. The count includes individual cases, induction steps and helper lemmas. It measures the obligations below. It does not establish whole-interpreter correctness.
+Cloudflare job `0adf84faad9a4b6c8e0c5175` on 2026-12-28 returned **184 UNSAT, zero SAT and zero unknown** with Z3 5.5.0. The count includes individual cases, induction steps and helper lemmas. It measures the obligations below. It does not establish whole-interpreter correctness.
 
 ## Reproduce
 
@@ -23,6 +23,7 @@ The trusted base includes the parser and instruction models, Python harness, Z3,
 | 10_u256.wat | product.py | Low 256 and full 512 product, partial-product distribution, carries and intermediate bounds. |
 | 10_u256.wat | division.py | Zero, native, single-limb and wide cases, signed magnitude conversion, ADDMOD and MULMOD reduction. Correctness on return. |
 | 40_gas.wat, 41_memory.wat | safety.py | Word rounding, exact quadratic cost, monotonicity, growth, zero fill, offset guards and gas subtraction. |
+| 41_memory.wat, 57_interp_env.wat | copies.py | Padded copy and fill ranges, MCOPY expansion calls, failure exits, dynamic fee and stack handoff. |
 | 42_jumpdest.wat | jump.py | Backward scan invariant, anchor descent and shared forward decoder for instruction boundaries. |
 | 00_header.wat, 30_state.wat, 60_fusion.wat | safety.py | Fixed region ordering, capacity, allocation guards, slot memo and schedule sizing. |
 | 50_optab.wat, 60_fusion.wat, 59_run.wat | safety.py | Table initialization, block summary induction, packed BEGIN and inline landing checks. |
@@ -47,6 +48,16 @@ The fixed 65,536-page layout includes room for 1,026 context records and 1,025 s
 
 For entry depth 0…1024, the block invariant is depth ≥ need and depth + peak ≤ 1024. Appending a row intersects this condition with that opcode's input and output bounds and adds its fee. The step assumes need, peak and absolute delta ≤ 2²⁴, prior gas ≤ 950,000 and stack change −16…1. Closing and reading a block assumes a 20-bit fee and nonnegative signed i64 gas. Both entry paths check the same predicate and deduct exactly the fee on acceptance. Opcode metadata supplies prices. The table checks cover row bounds and initialization, leaving independent fork pricing and reachability of the summary bounds to integration tests.
 
+### Bulk copy contracts
+
+`copy.padded` checks the exact sequence and arguments of `memory.copy` and `memory.fill` for symbolic i32 base pointers, source length, requested length and a 256-bit source offset. The prefix is the smaller of the request and the available bytes. An out-of-range offset gives an empty prefix. A zero fill covers the remaining suffix.
+
+`copy.mcopy` runs the handler with symbolic stack words and independent signed gas results for each `$mem_touch` call. It checks both calls' complete arguments, short-circuiting on a negative result, and rejection when the remaining gas cannot cover the per-word fee. A successful path must emit the copy with the correct source and destination, pop three words and hand off the remaining gas.
+
+These checks model bulk operations as events in Wasm i32 address arithmetic. They assume valid buffers for nonempty copies, an admitted length that fits i32 after successful expansion, and Wasm's overlapping-copy semantics. They check neither the copied bytes nor the implementation of the Wasm runtime. The separate `mem_touch` and `mem_grow` proofs cover the expansion helpers. A real Wasmtime test independently checks the returned memory image.
+
+To check sensitivity, run `./scripts/cf_run.sh './scripts/build.sh && python3 -Bu verify/copy_controls.py'`. Each isolated edit is assembled and validated before proof. An incorrect fill byte, word price or stack adjustment must produce a solver counterexample in the relevant contract. A build failure or solver timeout fails the control.
+
 ### Fusion contracts
 
 `region.N` executes one selection iteration for handler ID N, checking the ordered opcode charges, emitted operands and successor. It uses active opcode rows and summaries for immediate decoding and destination resolution. Pattern choices include PUSH4 with symbolic data, PUSH20 for the mask, selected DUP depths and a three-POP run. This samples source spellings, widths and depths. It does not quantify over every possible byte stream, fork or scheduling history.
@@ -55,7 +66,7 @@ For entry depth 0…1024, the block invariant is depth ≥ need and depth + peak
 
 ## Individual solver results
 
-Every row returned UNSAT. Handler names following `$run` identify dispatch slices. Capitalized names following `$region` identify emitted items.
+Every row returned UNSAT. The copy timings come from the 2026-12-28 run above. Earlier timings are retained from Cloudflare job `c8c98017169aa4a657669cef` on 2026-12-06. Handler names following `$run` identify dispatch slices. Capitalized names following `$region` identify emitted items.
 
 | Obligation | WAT target | Seconds |
 | --- | --- | ---: |
@@ -175,6 +186,8 @@ Every row returned UNSAT. Handler names following `$run` identify dispatch slice
 | `slot.memo.reset` | `$world_reset` | 0.003 |
 | `opbase.bounds` | `$OPBASE data / $init_tables` | 0.001 |
 | `init_tables` | `$init_tables` | 0.261 |
+| `copy.padded` | `$copy_padded` | 0.048 |
+| `copy.mcopy` | `$op_mcopy` | 0.130 |
 | `mem_touch` | `$mem_touch` | 0.016 |
 | `mem_word` | `$mem_word` | 0.010 |
 | `TCODE.code` | `$code_new` | 0.043 |

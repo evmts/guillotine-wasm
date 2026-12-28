@@ -115,6 +115,8 @@ if __name__ == "__main__":
     certificates(prove, paths)
     from jump import jumps
     jumps(prove, paths)
+    from copies import copies
+    copies(prove, paths)
     from safety import safety
     safety(prove, paths)
     from product import products

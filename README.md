@@ -13,7 +13,7 @@ The Guillotine EVM interpreter, written by hand in WebAssembly text format. No C
 | EEST, Tier 1 forced | 66,652 / 66,652 |
 | 45-workload parity vs Zig `guillotine-compare` (warm and cold) | 90 / 90 exact (gas, success, output) |
 | Speed vs Zig `guillotine` (geometric mean, above 1.00x is faster) | 0.756x warm, 0.728x cold ([BENCHMARKS.md](BENCHMARKS.md)) |
-| Z3 proofs | [182 UNSAT checks and their assumptions](VERIFICATION.md) |
+| Z3 proofs | [184 UNSAT checks and their assumptions](VERIFICATION.md) |
 
 ## How it runs
 
@@ -55,6 +55,10 @@ Everything runs in a Cloudflare container; nothing is built on the development m
 ```bash
 NEED_EEST=1 NEED_BENCH=1 ./scripts/cf_run.sh ./scripts/test.sh
 ```
+
+For the correctness suite without the optional reference benchmarks, use `NEED_EEST=1 ./scripts/cf_run.sh ./scripts/test.sh`. A missing Wasm toolchain, native dependency bundle or EEST fixture archive (HTTP 404) triggers a build or download inside Cloudflare using checksum-verified upstream archives. Other HTTP errors fail the job.
+
+The core suite includes an MCOPY oracle for 588 edge combinations and 256 seeded cases in each tier. Each program runs at exact gas and one gas short. Successful runs return all of memory for comparison with a pre-copy byte snapshot. The tests also check the transaction status, gas used, gas remaining and output on failure.
 
 `test.sh` assembles the core, runs the mandatory Z3 gate, builds the host, runs the unit tests (every opcode vector as bytecode in all three tier modes), compares tiers on 20,000 generated programs, runs EEST in the three tier modes, checks the trace output, and checks 90/90 parity against the Zig reference.
 

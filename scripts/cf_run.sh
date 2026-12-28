@@ -27,17 +27,17 @@ W45_URL=$("$CFBOX" sign --hours 24 cache/evm2-turbo-workloads-45.tzst)
   --env "CMD=$CMD" \
   "$REPO_ROOT" -- bash -euo pipefail -c '
 export DEBIAN_FRONTEND=noninteractive
-if ! command -v zstd >/dev/null 2>&1 || ! command -v wat2wasm >/dev/null 2>&1 || ! command -v z3 >/dev/null 2>&1 || ! command -v clang >/dev/null 2>&1 || ! dpkg -s libgmp-dev libssl-dev >/dev/null 2>&1; then
-  apt-get update -qq && apt-get install -y -qq zstd wabt z3 python3 clang lld libgmp-dev libssl-dev > /dev/null
+if ! command -v xz >/dev/null 2>&1 || ! command -v zstd >/dev/null 2>&1 || ! command -v wat2wasm >/dev/null 2>&1 || ! command -v z3 >/dev/null 2>&1 || ! command -v clang >/dev/null 2>&1 || ! dpkg -s libgmp-dev libssl-dev >/dev/null 2>&1; then
+  apt-get update -qq && apt-get install -y -qq xz-utils zstd wabt z3 python3 clang lld libgmp-dev libssl-dev > /dev/null
 fi
 mkdir -p /opt /tmp/bins /tmp/workloads /tmp/eest
 PIDS=()
-curl -fsS "$WASM_URL" | zstd -dcq | tar -xf - -C / &
+bash /work/scripts/bootstrap.sh wasm &
 PIDS+=($!)
-curl -fsS "$DEPS_URL" | zstd -dcq | tar -xf - -C /opt &
+bash /work/scripts/bootstrap.sh deps &
 PIDS+=($!)
 if [[ "$NEED_EEST" == "1" ]]; then
-  curl -fsS "$EEST_URL" | zstd -dcq | tar -xf - -C /tmp/eest &
+  bash /work/scripts/bootstrap.sh eest &
   PIDS+=($!)
 fi
 if [[ "$NEED_BENCH" == "1" ]]; then

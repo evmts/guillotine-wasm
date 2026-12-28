@@ -170,7 +170,9 @@ class VM:
             c, b, a = pop(), pop(), pop()
             push(If(c != 0, a, b))
             return
-        if op == "memory.fill":
+        if op in ("memory.fill", "memory.copy"):
+            # Record arguments in pop order. These proofs check the operation
+            # sequence only and never read the written bytes symbolically.
             self.events.append((op, pop(), pop(), pop()))
             return
         if op == "v128.const":

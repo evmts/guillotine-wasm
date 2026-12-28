@@ -972,6 +972,7 @@ static void count_dispatch(void *ctx, int32_t kind, int32_t id) {
 static long fuzz_count;
 static uint64_t fuzz_seed = 1;
 #include "../tests/fuzz.inc"
+#include "../tests/mcopy.inc"
 
 static void *core_tests(void *arg) {
   (void)arg;
@@ -1029,6 +1030,7 @@ static void *core_tests(void *arg) {
     for (size_t i = 0; i < nv; i++)
       exec_vector(&x, &vs[i], &plain, &fused);
     exec_jumps(&x, &jumps);
+    exec_mcopy(g, tier);
     clock_gettime(CLOCK_MONOTONIC, &t1);
     fprintf(stderr,
             "core: exec %-12s plain %d/%d  push1/push4 %d/%d  jumps %d/%d  "
