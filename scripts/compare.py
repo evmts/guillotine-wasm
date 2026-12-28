@@ -10,7 +10,9 @@ new build is faster), and the baseline must return the same gas and output.
 """
 
 import json
+import math
 import os
+import re
 from pathlib import Path
 import statistics
 import subprocess
@@ -27,7 +29,20 @@ def run(binary, engine, path, mode):
     proc = subprocess.run(args, capture_output=True, text=True)
     if proc.returncode != 0:
         return {"error": (proc.stderr or proc.stdout).strip()[-300:]}
-    return json.loads(proc.stdout)
+    try:
+        row = json.loads(proc.stdout)
+    except ValueError as exc:
+        return {"error": f"{engine}: {exc}"}
+    count = "sample_count" if engine == "guillotine" else "samples"
+    if (not isinstance(row, dict) or row.get("status") != "ok" or row.get("engine") != engine
+            or row.get("mode") != mode or not isinstance(row.get("workload"), str) or not row["workload"]
+            or type(row.get(count)) is not int or row[count] != int(samples) or row[count] <= 0
+            or type(row.get("success")) is not bool or type(row.get("gas_used")) is not int or row["gas_used"] < 0
+            or not isinstance(row.get("output_hex"), str)
+            or not re.fullmatch(r"0x(?:[a-fA-F0-9]{2})*", row["output_hex"])
+            or type(row.get("median_ns")) not in (int, float) or not 0 < row["median_ns"] < math.inf):
+        return {"error": f"{engine}: invalid measurement {proc.stdout[-300:]}"}
+    return row
 
 
 def compare(files, mode):
@@ -47,12 +62,18 @@ def compare(files, mode):
         gain = ""
         if old:
             diff += ["baseline_" + k for k in KEYS if old[k] != b[k]]
+        if diff:
+            failed += 1
+            print(mode, b["workload"], a["gas_used"], b["gas_used"], ",".join(diff), flush=True)
+            continue
+        if old:
             gains.append(old["median_ns"] / b["median_ns"])
             gain = f"{gains[-1]:.3f}"
-        failed += bool(diff)
         ratios.append(a["median_ns"] / b["median_ns"])
         print(mode, b["workload"], a["gas_used"], b["gas_used"], int(a["median_ns"]),
-              int(b["median_ns"]), f"{ratios[-1]:.3f}", ",".join(diff) or "PASS", gain, flush=True)
+              int(b["median_ns"]), f"{ratios[-1]:.3f}", "PASS", gain, flush=True)
+    if failed:
+        return failed
     if ratios:
         print(mode, "median speed ratio vs Zig", f"{statistics.median(ratios):.3f}",
               "geomean", f"{statistics.geometric_mean(ratios):.3f}")
