@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Upload a file to a cfbox signed R2 URL (single PUT for <= 48 MiB, multipart PUT above).
+// Upload a file to a cfbox signed R2 URL (single PUT for <= 32 MiB, multipart PUT above).
 import { openSync, readSync, closeSync, statSync } from "node:fs";
 
 const [file, url] = process.argv.slice(2);
@@ -16,10 +16,10 @@ const readChunk = (offset, len) => {
   let pos = 0;
   while (pos < len) {
     const n = readSync(fd, buf, pos, len - pos, offset + pos);
-    if (n === 0) break;
+    if (n === 0) throw new Error(`Unexpected EOF at byte ${offset + pos} of ${size}`);
     pos += n;
   }
-  return pos === len ? buf : buf.subarray(0, pos);
+  return buf;
 };
 
 async function req(method, target, body, headers = {}) {

@@ -48,6 +48,11 @@ scripts/             cf_run.sh (Cloudflare container runner), build.sh, test.sh
 
 The source of truth is `src/*.wat`. A few mechanical stretches (the unrolled Keccak round, constant tables, the fixed handler parameter list, the `br_table` block ladder) were typed with throwaway text-expansion scripts; nothing is compiled from another language and the build reads only the `.wat` files.
 
+The standalone R2 helper (`scripts/r2_put.mjs`) uses a single PUT through 32 MiB
+and multipart uploads above that size. If the source shrinks during a read, it
+reports an unexpected EOF and skips completion. Retry with a stable file.
+`node --test tests/r2_put.test.mjs` exercises the helper with a mock transport.
+
 ## Build and test
 
 Everything runs in a Cloudflare container; nothing is built on the development machine.
